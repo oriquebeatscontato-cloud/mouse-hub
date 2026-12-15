@@ -1,0 +1,103 @@
+using System;
+using System.IO;
+using System.Text;
+
+namespace MouseHub;
+
+enum MsgType : byte
+{
+    Move = 1,   // A = dx, B = dy (relativo; não usado pelo host atual)
+    Mouse = 2,  // A = MOUSEEVENTF flags, B = mouseData
+    Key = 3,    // A = virtual key, B = scan, C = bit0 extended, bit1 key-up
+    Pos = 4,    // A = x, B = y absolutos na tela virtual do cliente
+}
+
+struct InputMessage
+{
+    public const int Size = 13;
+    public MsgType Type;
+    public int A, B, C;
+
+    public InputMessage(MsgType t, int a, int b, int c = 0) { Type = t; A = a; B = b; C = c; }
+
+    public void WriteTo(byte[] d, int o)
+    {
+        d[o] = (byte)Type;
+        Buffer.BlockCopy(BitConverter.GetBytes(A), 0, d, o + 1, 4);
+        Buffer.BlockCopy(BitConverter.GetBytes(B), 0, d, o + 5, 4);
+        Buffer.BlockCopy(BitConverter.GetBytes(C), 0, d, o + 9, 4);
+    }
+
+    public static bool TryRead(byte[] d, out InputMessage m)
+    {
+        m = default(InputMessage);
+        if (d == null || d.Length != Size) return false;
+        m = new InputMessage((MsgType)d[0], BitConverter.ToInt32(d, 1), BitConverter.ToInt32(d, 5), BitConverter.ToInt32(d, 9));
+        return true;
+    }
+}
+
+static class FrameType
+{
+    public const byte Hello = 1;    // cliente -> host: "MH2|CODIGO|nome|W|H"
+    public const byte Welcome = 2;  // host -> cliente: "id|nomeDoHost"
+    public const byte Error = 3;    // host -> cliente: texto
+    public const byte Input = 4;    // host -> cliente: InputMessage
+    public const byte Layout = 5;   // host -> cliente: texto com o mapa
+    public const byte Active = 6;   // host -> cliente: "1" controlada agora / "0" em espera
+    public const byte Size = 7;     // cliente -> host: "W|H"
+}
+
+/// <summary>Quadro TCP: [tamanho:2 LE][tipo:1][carga]. O tamanho conta o tipo + carga.</summary>
+static class Wire
+{
+    public static byte[] Build(byte type, byte[] payload)
+    {
+        int len = 1 + (payload == null ? 0 : payload.Length);
+        var f = new byte[2 + len];
+        f[0] = (byte)(len & 0xFF); f[1] = (byte)(len >> 8); f[2] = type;
+        if (payload != null) Buffer.BlockCopy(payload, 0, f, 3, payload.Length);
+        return f;
+    }
+
+    public static byte[] BuildText(byte type, string text) { return Build(type, Encoding.UTF8.GetBytes(text)); }
+
+    public static byte[] BuildInput(InputMessage m)
+    {
+        var f = new byte[3 + InputMessage.Size];
+        f[0] = (byte)(1 + InputMessage.Size); f[1] = 0; f[2] = FrameType.Input;
+        m.WriteTo(f, 3);
+        return f;
+    }
+
+    public static bool Read(Stream s, out byte type, out byte[] payload)
+    {
+        type = 0; payload = null;
+        try
+        {
+            var h = new byte[2];
+            if (!ReadExact(s, h, 2)) return false;
+            int len = h[0] | (h[1] << 8);
+            if (len < 1) return false;
+            var b = new byte[len];
+            if (!ReadExact(s, b, len)) return false;
+            type = b[0];
+            payload = new byte[len - 1];
+            Buffer.BlockCopy(b, 1, payload, 0, len - 1);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    static bool ReadExact(Stream s, byte[] buf, int n)
+    {
+        int got = 0;
+        while (got < n)
+        {
+            int r = s.Read(buf, got, n - got);
+            if (r <= 0) return false;
+            got += r;
+        }
+        return true;
+    }
+}

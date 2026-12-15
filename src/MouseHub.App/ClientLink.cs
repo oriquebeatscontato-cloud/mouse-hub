@@ -1,0 +1,168 @@
+using System;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace MouseHub;
+
+enum LinkState { Idle, Searching, Connecting, Connected, Reconnecting, Failed }
+
+/// <summary>Lado "entrar na sessão": acha o host pelo código, conecta, injeta a entrada e recebe o mapa.</summary>
+sealed class ClientLink
+{
+    public event Action<LinkState, string> StateChanged;
+    public event Action<string> LayoutReceived;
+    public event Action<bool> ActiveChanged;
+
+    public string HostName = "";
+    public string MyName = "";
+    public int Id;
+
+    Thread thread;
+    volatile bool stop;
+    TcpClient tcp;
+    System.Net.Sockets.NetworkStream stream;
+    readonly object writeLock = new object();
+
+    void Set(LinkState s, string msg = "") { Log.W("estado " + s + " " + msg); var h = StateChanged; if (h != null) h(s, msg); }
+
+    public void Start(string code, string name, string ip)
+    {
+        Stop();
+        stop = false;
+        MyName = name;
+        thread = new Thread(() => Run(code, name, ip)) { IsBackground = true, Name = "client-link" };
+        thread.Start();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+    }
+
+    public void Stop()
+    {
+        stop = true;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+        try { if (tcp != null) tcp.Close(); } catch { }
+    }
+
+    void OnDisplayChanged(object s, EventArgs e)
+    {
+        try
+        {
+            var f = Wire.BuildText(FrameType.Size, Screen());
+            lock (writeLock) if (stream != null) stream.Write(f, 0, f.Length);
+        }
+        catch { }
+    }
+
+    static string Screen() { return Native.GetSystemMetrics(78) + "|" + Native.GetSystemMetrics(79); }
+
+    void Run(string code, string name, string ip)
+    {
+        bool everConnected = false; int rounds = 0;
+        while (!stop)
+        {
+            IPEndPoint ep = null;
+            if (!string.IsNullOrWhiteSpace(ip))
+            {
+                IPAddress addr;
+                if (!IPAddress.TryParse(ip.Trim(), out addr)) { Set(LinkState.Failed, "Endereço IP inválido."); return; }
+                ep = TryPorts(addr);
+                if (ep == null) { Set(everConnected ? LinkState.Reconnecting : LinkState.Searching, "Sem resposta de " + ip); Thread.Sleep(2000); continue; }
+            }
+            else
+            {
+                rounds++;
+                var msg = rounds >= 3 && !everConnected
+                    ? "Ainda procurando… Confira se os dois estão na mesma rede e o firewall do principal está liberado, ou use “Avançado” e informe o IP."
+                    : "Procurando a sessão " + code + " na rede…";
+                Set(everConnected ? LinkState.Reconnecting : LinkState.Searching, msg);
+                ep = NetUtil.Discover(code, 3000, () => stop);
+                if (ep == null) continue;
+            }
+            if (stop) return;
+
+            Set(LinkState.Connecting, "Conectando…");
+            bool fatal;
+            bool ok = Session(ep, code, name, out fatal);
+            if (ok) everConnected = true;
+            if (fatal) return;
+            if (stop) return;
+            Set(LinkState.Reconnecting, "Conexão perdida. Tentando de novo…");
+            Thread.Sleep(1500);
+        }
+    }
+
+    static IPEndPoint TryPorts(IPAddress addr)
+    {
+        for (int p = NetUtil.FirstTcpPort; p <= NetUtil.LastTcpPort; p++)
+        {
+            try
+            {
+                using (var t = new TcpClient())
+                {
+                    var ar = t.BeginConnect(addr, p, null, null);
+                    if (ar.AsyncWaitHandle.WaitOne(700)) { t.EndConnect(ar); return new IPEndPoint(addr, p); }
+                }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    bool Session(IPEndPoint ep, string code, string name, out bool fatal)
+    {
+        fatal = false;
+        var t = new TcpClient();
+        try
+        {
+            var ar = t.BeginConnect(ep.Address, ep.Port, null, null);
+            if (!ar.AsyncWaitHandle.WaitOne(3000)) return false;
+            t.EndConnect(ar);
+            t.NoDelay = true;
+            NetUtil.KeepAlive(t.Client);
+            tcp = t;
+            var ns = t.GetStream();
+            var hello = Wire.BuildText(FrameType.Hello, "MH2|" + code.ToUpperInvariant() + "|" + name + "|" + Screen());
+            lock (writeLock) { stream = ns; ns.Write(hello, 0, hello.Length); }
+
+            t.ReceiveTimeout = 5000;
+            byte type; byte[] payload;
+            if (!Wire.Read(ns, out type, out payload)) return false;
+            if (type == FrameType.Error) { fatal = true; Set(LinkState.Failed, Encoding.UTF8.GetString(payload)); return false; }
+            if (type != FrameType.Welcome) return false;
+            var w = Encoding.UTF8.GetString(payload).Split('|');
+            int id; int.TryParse(w[0], out id);
+            Id = id; HostName = w.Length > 1 ? w[1] : "";
+            if (w.Length > 2) MyName = w[2];
+            t.ReceiveTimeout = 0;
+            Set(LinkState.Connected, "Conectado a " + HostName);
+
+            while (!stop && Wire.Read(ns, out type, out payload))
+            {
+                switch (type)
+                {
+                    case FrameType.Input:
+                        InputMessage m;
+                        if (InputMessage.TryRead(payload, out m)) Injector.Inject(m);
+                        break;
+                    case FrameType.Layout:
+                        var h = LayoutReceived; if (h != null) h(Encoding.UTF8.GetString(payload));
+                        break;
+                    case FrameType.Active:
+                        var a = ActiveChanged; if (a != null) a(payload.Length > 0 && payload[0] == (byte)'1');
+                        break;
+                }
+            }
+            return true;
+        }
+        catch (Exception ex) { Log.W("sessão caiu: " + ex.GetType().Name + " " + ex.Message); return false; }
+        finally
+        {
+            Log.W("sessão encerrada");
+            lock (writeLock) stream = null;
+            try { t.Close(); } catch { }
+            var a2 = ActiveChanged; if (a2 != null) a2(false);
+        }
+    }
+}

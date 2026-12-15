@@ -1,0 +1,4 @@
+{
+  "mesa": ["host.bottom=trabalho", "trabalho.right=outro"],
+  "lado-do-monitor": ["host.bottom=trabalho", "host.left=outro"]
+}

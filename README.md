@@ -1,0 +1,42 @@
+# Mouse Hub
+
+Compartilha o mouse e teclado de UMA máquina (host) com várias outras, em tempo real. Funciona com mouse/teclado
+USB porque a captura é por software (hooks do Windows). Aplicativo único com interface própria.
+
+## App (versão atual) — `src/MouseHub.App`
+- .NET Framework 4.8 + WinForms desenhado à mão (tema escuro). Executável de ~85 KB, sem instalar nada no Windows 10/11.
+- Tela inicial: **Iniciar sessão** (host) ou **Entrar em uma sessão** (cliente, por código).
+- O host já é o servidor (sem relay externo): TCP 47901–47910 + descoberta por UDP 47900. O cliente acha o host só
+  pelo código; "Avançado" permite informar o IP.
+- **Mapa da mesa** (host): grade onde se arrasta cada máquina para sua posição real; as bordas vizinhas ligam as telas.
+  O cliente vê o mesmo mapa com a própria máquina destacada e a posição dela ("X fica acima de você").
+- **Layouts** salvos em `%AppData%\MouseHub\config.txt` (por nome da máquina). Ctrl+Alt+L troca de layout.
+- Teclas no host: Ctrl+Alt+F1…F9 (ir direto à máquina N), ScrollLock (voltar).
+- Cursor virtual por máquina (cada cliente informa a resolução), posições absolutas, sem aceleração do Windows.
+- Bandeja do sistema: fechar a janela com sessão ativa mantém tudo rodando.
+- Opções de teste: `--no-hooks` (host sem captura), `--dry-run` (cliente sem injetar), `--debug` (log em
+  `%AppData%\MouseHub\mousehub.log`), `--multi`, `--start host|join --code X --ip Y --name N`, `--shot arquivo.png`.
+
+Build: `dotnet build src/MouseHub.App -c Release` → `bin/Release/net48/MouseHub.exe` (+ `.config`).
+Distribuição: pasta `dist/MouseHub` + `dist/LEIAME.txt`.
+
+## Versão antiga (linha de comando)
+`src/MouseHub.Agent` + `src/MouseHub.Relay` + `layouts.json` (.NET 7, relay WebSocket). Mantida só como referência.
+
+## Limitações / próximos passos
+- Só Windows e só rede local por enquanto (para internet: VPN/porta aberta, ou um relay). Sem criptografia/autenticação além do código.
+- Firewall do Windows precisa permitir o app na rede (o botão "Liberar firewall" faz isso).
+- Janelas de administrador e tela de bloqueio só aceitam entrada se o app rodar como administrador.
+- Validado em loopback: telas, conexão por IP e por código, mapa, layouts. A captura/injeção reais e a troca por borda
+  ainda não foram testadas em 3 máquinas físicas.
+
+## Atualização automática
+- O app consulta `https://github.com/<dono>/mouse-hub/releases/latest/download/version.json` (constante `Repo` em
+  `src/MouseHub.App/Updater.cs`). Se há versão mais nova, baixa o `MouseHub.exe`, confere o SHA-256, e se troca sozinho
+  (renomeia o .exe em uso para `.old`, coloca o novo e reabre). Na tela inicial isso é automático; com sessão ativa
+  aparece o botão **Atualizar** no cabeçalho.
+- Sem internet nada quebra: o app segue funcionando e tenta de novo quando a rede voltar (e a cada 4 h).
+- Publicar: `git push` na branch `main` → `.github/workflows/release.yml` compila e cria a release `vX.Y.N`
+  (N = número da execução; a base `X.Y` fica em `VERSION_BASE`). Só dispara quando algo em `src/MouseHub.App/` muda.
+- Teste local sem GitHub: `MouseHub.exe --update-url file:///C:/pasta/version.json` (ou env `MOUSEHUB_UPDATE_URL`).
+- Os computadores precisam estar na mesma versão quando o protocolo de rede mudar (`MH2` no handshake).

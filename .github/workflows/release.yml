@@ -1,0 +1,51 @@
+# A cada alteração no app, compila o Mouse Hub e publica uma nova release no GitHub.
+# Os apps instalados checam o version.json da última release e se atualizam sozinhos.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/MouseHub.App/**'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      VERSION_BASE: '0.2'   # suba aqui (ex.: 0.3) quando houver mudança grande
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Definir versão
+        shell: bash
+        run: echo "VERSION=${VERSION_BASE}.${{ github.run_number }}" >> "$GITHUB_ENV"
+
+      - name: Compilar
+        shell: pwsh
+        run: dotnet build src/MouseHub.App -c Release -p:Version=$env:VERSION --nologo
+
+      - name: Gerar version.json
+        shell: pwsh
+        run: |
+          $dir = 'src/MouseHub.App/bin/Release/net48'
+          $sha = (Get-FileHash "$dir/MouseHub.exe" -Algorithm SHA256).Hash.ToLower()
+          $url = "https://github.com/${{ github.repository }}/releases/download/v$env:VERSION/MouseHub.exe"
+          $notes = ($env:COMMIT_MSG -split "`n")[0]
+          [ordered]@{ version = $env:VERSION; url = $url; sha256 = $sha; notes = $notes } | ConvertTo-Json | Set-Content "$dir/version.json"
+          Get-Content "$dir/version.json"
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+
+      - name: Publicar release
+        shell: pwsh
+        run: |
+          $dir = 'src/MouseHub.App/bin/Release/net48'
+          gh release create "v$env:VERSION" "$dir/MouseHub.exe" "$dir/MouseHub.exe.config" "$dir/version.json" `
+            --title "Mouse Hub $env:VERSION" --notes "Compilação automática da versão $env:VERSION." --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
