@@ -39,4 +39,5 @@ Distribuição: pasta `dist/MouseHub` + `dist/LEIAME.txt`.
 - Publicar: `git push` na branch `main` → `.github/workflows/release.yml` compila e cria a release `vX.Y.N`
   (N = número da execução; a base `X.Y` fica em `VERSION_BASE`). Só dispara quando algo em `src/MouseHub.App/` muda.
 - Teste local sem GitHub: `MouseHub.exe --update-url file:///C:/pasta/version.json` (ou env `MOUSEHUB_UPDATE_URL`).
+- O workflow mantém só a release mais nova + 2 anteriores e apaga o resto (com as tags), para não ocupar espaço no GitHub.
 - Os computadores precisam estar na mesma versão quando o protocolo de rede mudar (`MH2` no handshake).

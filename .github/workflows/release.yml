@@ -49,3 +49,16 @@ jobs:
             --title "Mouse Hub $env:VERSION" --notes "Compilação automática da versão $env:VERSION." --latest
         env:
           GH_TOKEN: ${{ github.token }}
+
+      - name: Limpar releases antigas (mantém a nova + 2 anteriores)
+        shell: pwsh
+        run: |
+          $keep = 3
+          $tags = gh release list --limit 200 --json tagName,createdAt | ConvertFrom-Json |
+                  Sort-Object createdAt -Descending | ForEach-Object { $_.tagName }
+          $tags | Select-Object -Skip $keep | ForEach-Object {
+            Write-Host "Apagando $_"
+            gh release delete $_ --yes --cleanup-tag
+          }
+        env:
+          GH_TOKEN: ${{ github.token }}
