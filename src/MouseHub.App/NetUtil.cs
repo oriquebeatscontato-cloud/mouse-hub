@@ -12,8 +12,8 @@ namespace MouseHub;
 static class NetUtil
 {
     public const int UdpPort = 47900;
-    public const int FirstTcpPort = 47901;
-    public const int LastTcpPort = 47910;
+    public static readonly int FirstTcpPort = int.TryParse(Environment.GetEnvironmentVariable("MOUSEHUB_PORT"), out var pb) ? pb : 47901;   // MOUSEHUB_PORT: só para testes
+    public static readonly int LastTcpPort = FirstTcpPort + 9;
 
     public static string NewCode()
     {

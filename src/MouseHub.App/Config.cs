@@ -25,6 +25,7 @@ sealed class Config
     public string MachineName = Environment.MachineName;
     public List<Profile> Profiles = new List<Profile>();
     public int Current;
+    public bool Share;   // compartilhamento de texto/arquivos (desligado por padrão)
 
     public Profile Cur { get { return Profiles[Current]; } }
 
@@ -54,6 +55,7 @@ sealed class Config
                     {
                         if (k == "machine" && v.Length > 0) c.MachineName = v;
                         else if (k == "current") currentName = v;
+                        else if (k == "share") c.Share = v == "1";
                     }
                     else
                     {
@@ -75,7 +77,7 @@ sealed class Config
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(PathFile));
-            var lines = new List<string> { "machine=" + MachineName, "current=" + Cur.Name };
+            var lines = new List<string> { "machine=" + MachineName, "current=" + Cur.Name, "share=" + (Share ? "1" : "0") };
             foreach (var p in Profiles)
             {
                 lines.Add("[profile] " + p.Name);

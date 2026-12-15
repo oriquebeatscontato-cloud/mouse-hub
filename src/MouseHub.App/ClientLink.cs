@@ -15,6 +15,19 @@ sealed class ClientLink
     public event Action<LinkState, string> StateChanged;
     public event Action<string> LayoutReceived;
     public event Action<bool> ActiveChanged;
+    public event Action<byte, int, byte[]> ShareFrame;   // (tipo, id de origem, corpo)
+    public event Action SessionEnded;
+
+    /// <summary>Envia um quadro de compartilhamento para o host (id 0) ou, via host, para outro cliente.</summary>
+    public bool SendShare(int dst, byte type, byte[] rest)
+    {
+        var body = new byte[2 + rest.Length];
+        body[0] = (byte)dst; body[1] = (byte)Id;
+        Buffer.BlockCopy(rest, 0, body, 2, rest.Length);
+        var f = Wire.Build(type, body);
+        try { lock (writeLock) { if (stream == null) return false; stream.Write(f, 0, f.Length); } return true; }
+        catch { return false; }
+    }
 
     public string HostName = "";
     public string MyName = "";
@@ -140,6 +153,16 @@ sealed class ClientLink
 
             while (!stop && Wire.Read(ns, out type, out payload))
             {
+                if (FrameType.IsShare(type))
+                {
+                    if (payload.Length >= 2)
+                    {
+                        var rest = new byte[payload.Length - 2];
+                        Buffer.BlockCopy(payload, 2, rest, 0, rest.Length);
+                        var sh = ShareFrame; if (sh != null) sh(type, payload[1], rest);
+                    }
+                    continue;
+                }
                 switch (type)
                 {
                     case FrameType.Input:
@@ -163,6 +186,7 @@ sealed class ClientLink
             lock (writeLock) stream = null;
             try { t.Close(); } catch { }
             var a2 = ActiveChanged; if (a2 != null) a2(false);
+            var se = SessionEnded; if (se != null) se();
         }
     }
 }

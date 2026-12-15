@@ -11,6 +11,8 @@ sealed class JoinView : Control
     readonly MainForm main;
     readonly Config cfg;
     ClientLink link;
+    ShareService svc;
+    volatile List<Peer> peers = new List<Peer>();
     bool connected, busy, advanced, active;
 
     readonly Card cForm = new Card(), cMe = new Card(), cMap = new Card();
@@ -25,6 +27,8 @@ sealed class JoinView : Control
     readonly Pill pillActive = new Pill();
     readonly MapView map = new MapView { Editable = false };
     readonly UiButton btnDisc = new UiButton { Text = "Desconectar", Kind = BtnKind.Danger };
+    readonly UiButton btnShare = new UiButton { Text = "Compartilhar texto e arquivos", Kind = BtnKind.Secondary };
+    readonly Label lblNote = new Label();
 
     static Label Small(string t) { return new Label { Text = t, Font = Theme.F(8.5f, FontStyle.Bold), ForeColor = Theme.Muted, BackColor = Theme.Panel, AutoSize = true }; }
 
@@ -46,7 +50,9 @@ sealed class JoinView : Control
         lblHost.Font = Theme.F(9.5f); lblHost.ForeColor = Theme.Muted; lblHost.BackColor = Theme.Panel; lblHost.AutoSize = false;
         pillActive.BackColor = Theme.Panel; pillActive.Set("Em espera", Theme.Muted);
         map.BackColor = Theme.Panel;
-        cMe.Controls.AddRange(new Control[] { lblMeT, lblMe, pillActive, lblPos, lblHost, btnDisc });
+        lblNote.Font = Theme.F(9f); lblNote.ForeColor = Theme.Accent; lblNote.BackColor = Theme.Panel; lblNote.AutoSize = false;
+        btnShare.Click += (s, e) => { if (svc != null) main.ShowShare(svc, null); };
+        cMe.Controls.AddRange(new Control[] { lblMeT, lblMe, pillActive, lblPos, lblNote, lblHost, btnShare, btnDisc });
         cMap.Controls.AddRange(new Control[] { lblMapT, map });
         cMe.Visible = cMap.Visible = false;
         Controls.AddRange(new Control[] { cForm, cMe, cMap });
@@ -89,6 +95,20 @@ sealed class JoinView : Control
         link.StateChanged += (st, msg) => Ui_(() => OnState(st, msg));
         link.LayoutReceived += t => Ui_(() => OnLayout_(t));
         link.ActiveChanged += a => Ui_(() => OnActive(a));
+        var lk = link;
+        peers = new List<Peer>();
+        var sh = svc = new ShareService
+        {
+            Enabled = cfg.Share,
+            GetPeers = () => peers,
+            Transmit = (d, t, b) => lk.SendShare(d, t, b),
+            GetClipboard = main.GetClip, SetClipboard = main.SetClip, AskAccept = main.AskFile
+        };
+        DevShare.Attach(sh);
+        lk.ShareFrame += (t, src, rest) => sh.Handle(t, src, rest);
+        lk.SessionEnded += () => sh.ResetAll();
+        sh.Info += t => Ui_(() => lblNote.Text = t);
+        sh.Attention += main.Balloon;
         link.Start(code, name, ip);
     }
 
@@ -96,6 +116,8 @@ sealed class JoinView : Control
 
     void Stop()
     {
+        main.CloseShare();
+        if (svc != null) { svc.Dispose(); svc = null; }
         if (link != null) { link.Stop(); link = null; }
         main.SessionActive = false; connected = false; busy = false; active = false;
     }
@@ -154,11 +176,17 @@ sealed class JoinView : Control
     {
         string profile = "", host = "", self = "";
         var nodes = new List<MapNode>();
+        var plist = new List<Peer>();
         foreach (var line in text.Split('\n'))
         {
             int eq = line.IndexOf('='); if (eq < 0) continue;
             string k = line.Substring(0, eq), v = line.Substring(eq + 1).Trim();
             if (k == "profile") profile = v; else if (k == "host") host = v; else if (k == "self") self = v;
+            else if (k == "peer")
+            {
+                var pp = v.Split(new[] { '|' }, 2); int pid;
+                if (pp.Length == 2 && int.TryParse(pp[0], out pid) && link != null && pid != link.Id) plist.Add(new Peer { Id = pid, Name = pp[1] });
+            }
             else if (k == "node")
             {
                 var p = v.Split('|'); int x, y;
@@ -167,6 +195,8 @@ sealed class JoinView : Control
         }
         foreach (var n in nodes) { n.Self = string.Equals(n.Name, self, StringComparison.OrdinalIgnoreCase); n.Active = n.Self && active; if (n.Self) n.Online = true; }
         nodes.Insert(0, new MapNode { Name = host, IsHost = true, Online = true });
+        plist.Insert(0, new Peer { Id = 0, Name = host.Length > 0 ? host : "principal" });
+        peers = plist;
         map.Nodes = nodes; map.Invalidate();
         lblMe.Text = self.Length > 0 ? self : lblMe.Text;
         lblMapT.Text = "MAPA DA MESA  ·  " + profile.ToUpperInvariant();
@@ -226,8 +256,10 @@ sealed class JoinView : Control
             lblMe.SetBounds(q, Ui.S(44), lw - 2 * q, Ui.S(44));
             pillActive.Location = new Point(q, Ui.S(98));
             lblPos.SetBounds(q, Ui.S(150), lw - 2 * q, Ui.S(130));
-            lblHost.SetBounds(q, cMe.Height - Ui.S(24) - Ui.S(46) - Ui.S(52), lw - 2 * q, Ui.S(40));
             btnDisc.SetBounds(q, cMe.Height - q - Ui.S(46), lw - 2 * q, Ui.S(46));
+            btnShare.SetBounds(q, btnDisc.Top - Ui.S(12) - Ui.S(46), lw - 2 * q, Ui.S(46));
+            lblHost.SetBounds(q, btnShare.Top - Ui.S(48), lw - 2 * q, Ui.S(40));
+            lblNote.SetBounds(q, Ui.S(284), lw - 2 * q, Math.Max(Ui.S(20), lblHost.Top - Ui.S(284) - Ui.S(6)));
             lblMapT.Location = new Point(Ui.S(22), Ui.S(24));
             map.SetBounds(Ui.S(14), Ui.S(54), cMap.Width - Ui.S(28), cMap.Height - Ui.S(54) - Ui.S(16));
         }

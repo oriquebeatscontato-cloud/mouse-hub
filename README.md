@@ -41,3 +41,10 @@ Distribuição: pasta `dist/MouseHub` + `dist/LEIAME.txt`.
 - Teste local sem GitHub: `MouseHub.exe --update-url file:///C:/pasta/version.json` (ou env `MOUSEHUB_UPDATE_URL`).
 - O workflow mantém só a release mais nova + 2 anteriores e apaga o resto (com as tags), para não ocupar espaço no GitHub.
 - Os computadores precisam estar na mesma versão quando o protocolo de rede mudar (`MH2` no handshake).
+
+## Compartilhar texto e arquivos (opcional)
+- Botão **Compartilhar** (principal e clientes). Desligado por padrão e por máquina (`share=1` no `config.txt`).
+- Texto: "Enviar texto copiado" / "Trazer texto de lá"; no principal, `Ctrl+Alt+V` envia e `Ctrl+Alt+B` traz, da máquina controlada.
+- Arquivos: botão ou arrastar e soltar. O receptor confirma cada um; salva em `Downloads\MouseHub`. Limite 200 MB, texto ~60 mil caracteres.
+- Cliente → cliente passa pelo principal (ele carimba a origem). Quadros 8–15 do protocolo; os pedaços de arquivo se intercalam com o mouse.
+- Sem criptografia (só rede local confiável). Testes: `MOUSEHUB_SHARE=1`, `MOUSEHUB_SHARE_SCRIPT`, `MOUSEHUB_AUTOACCEPT=1`, `MOUSEHUB_PORT` (só desenvolvimento).

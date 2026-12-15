@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace MouseHub;
@@ -127,6 +128,69 @@ sealed class MainForm : Form
         if (err != null) { SetStatus("Falha ao atualizar", Theme.Danger); MessageBox.Show(this, err, "Mouse Hub", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         exiting = true; SessionActive = false; Close();
     }
+    // ---------------------------------------------------------------- compartilhamento (ajudantes de UI)
+
+    T OnUi<T>(Func<T> f)
+    {
+        if (IsDisposed || !IsHandleCreated) return default(T);
+        if (InvokeRequired) { try { return (T)Invoke(f); } catch { return default(T); } }
+        return f();
+    }
+
+    public string GetClip()
+    {
+        return OnUi(() =>
+        {
+            for (int i = 0; i < 6; i++)
+                try { return Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { Thread.Sleep(50); }
+            return "";
+        }) ?? "";
+    }
+
+    public void SetClip(string s)
+    {
+        OnUi(() =>
+        {
+            for (int i = 0; i < 6; i++)
+                try { Clipboard.SetText(s, TextDataFormat.UnicodeText); return true; } catch { Thread.Sleep(50); }
+            return false;
+        });
+    }
+
+    static readonly string[] Risky = { ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jar", ".scr", ".com", ".lnk", ".reg", ".dll" };
+
+    public bool AskFile(string from, string name, long size)
+    {
+        if (DevShare.AutoAccept) return true;
+        return OnUi(() =>
+        {
+            Balloon(from + " quer enviar um arquivo: " + name);
+            bool risky = Risky.Contains(System.IO.Path.GetExtension(name).ToLowerInvariant());
+            var text = "“" + from + "” quer enviar este arquivo para este computador:\n\n" + name + "  (" + ShareService.Fmt(size) + ")\n\n" +
+                       (risky ? "⚠ É um arquivo executável. Só aceite se você esperava por ele.\n\n" : "") +
+                       "Será salvo em Downloads\\MouseHub. Receber?";
+            return MessageBox.Show(text, "Mouse Hub — receber arquivo", MessageBoxButtons.YesNo,
+                risky ? MessageBoxIcon.Warning : MessageBoxIcon.Question, risky ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1,
+                (MessageBoxOptions)0x40000 /* MB_TOPMOST */) == DialogResult.Yes;
+        });
+    }
+
+    public void Balloon(string text)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(new Action(() => tray.ShowBalloonTip(4000, "Mouse Hub", text, ToolTipIcon.Info))); } catch { }
+    }
+
+    ShareForm shareForm;
+    public void ShowShare(ShareService svc, string hint)
+    {
+        if (shareForm != null && !shareForm.IsDisposed) { shareForm.Activate(); return; }
+        shareForm = new ShareForm(this, svc, hint);
+        shareForm.FormClosed += (s, e) => shareForm = null;
+        shareForm.Show(this);
+    }
+    public void CloseShare() { if (shareForm != null && !shareForm.IsDisposed) shareForm.Close(); shareForm = null; }
+
     public void ShowHost() { Show(new HostView(this)); }
     public void ShowJoin() { Show(new JoinView(this)); }
 

@@ -46,6 +46,16 @@ static class FrameType
     public const byte Layout = 5;   // host -> cliente: texto com o mapa
     public const byte Active = 6;   // host -> cliente: "1" controlada agora / "0" em espera
     public const byte Size = 7;     // cliente -> host: "W|H"
+    // Compartilhamento (opcional). Corpo: [destino:1][origem:1][dados]. O host roteia e carimba a origem.
+    public const byte Clip = 8;       // texto UTF-8 da área de transferência
+    public const byte ClipPull = 9;   // pede o texto copiado do destino
+    public const byte FileOffer = 10; // "id|tamanho|nome"
+    public const byte FileReply = 11; // "id|1|" aceito, "id|0|motivo" recusado
+    public const byte FileData = 12;  // [id:4][bytes]
+    public const byte FileEnd = 13;   // [id:4]
+    public const byte FileCancel = 14;// [id:4]
+    public const byte Note = 15;      // aviso em texto
+    public static bool IsShare(byte t) { return t >= Clip && t <= Note; }
 }
 
 /// <summary>Quadro TCP: [tamanho:2 LE][tipo:1][carga]. O tamanho conta o tipo + carga.</summary>

@@ -15,6 +15,7 @@ sealed class HostView : Control
     readonly Config cfg;
     HostServer server;
     HostController ctl;
+    ShareService svc;
 
     readonly Card cSession = new Card(), cMachines = new Card(), cMap = new Card();
     readonly Label lblCodeTitle = Small("CÓDIGO DA SESSÃO"), lblCode = new Label(), lblAddr = new Label(), lblHelp = new Label();
@@ -24,10 +25,12 @@ sealed class HostView : Control
     readonly UiButton btnNew = new UiButton { Text = "Novo" }, btnDel = new UiButton { Text = "Excluir" };
     readonly UiButton btnStop = new UiButton { Text = "Encerrar sessão", Kind = BtnKind.Danger };
     readonly UiButton btnFw = new UiButton { Text = "Liberar firewall", Kind = BtnKind.Secondary };
+    readonly UiButton btnShare = new UiButton { Text = "Compartilhar", Kind = BtnKind.Secondary };
     readonly MachineList list = new MachineList();
     readonly MapView map = new MapView { Editable = true };
     readonly System.Windows.Forms.Timer footTimer = new System.Windows.Forms.Timer { Interval = 4000 };
-    const string DefaultFoot = "Ctrl+Alt+F1…F9 vai direto a uma máquina   ·   ScrollLock volta   ·   Ctrl+Alt+L troca o layout";
+    const string DefaultFoot = "Ctrl+Alt+F1…F9: ir à máquina  ·  ScrollLock: voltar  ·  Ctrl+Alt+L: layout  ·  Ctrl+Alt+V / B: texto";
+    const string ShareHint = "No principal: Ctrl+Alt+V envia o texto copiado para a máquina que você está controlando; Ctrl+Alt+B traz de lá o texto copiado.";
 
     static Label Small(string t)
     {
@@ -56,11 +59,12 @@ sealed class HostView : Control
         cSession.Controls.AddRange(new Control[] { lblCodeTitle, lblCode, btnCopy, lblAddr, lblHelp });
         cMachines.Controls.AddRange(new Control[] { lblMachTitle, list });
         cMap.Controls.AddRange(new Control[] { lblMapTitle, btnPrev, lblProfile, btnNext, btnNew, btnDel, map, lblHint });
-        Controls.AddRange(new Control[] { cSession, cMachines, cMap, lblFoot, btnFw, btnStop });
+        Controls.AddRange(new Control[] { cSession, cMachines, cMap, lblFoot, btnShare, btnFw, btnStop });
 
         btnCopy.Click += (s, e) => CopyCode();
         btnStop.Click += (s, e) => { Shutdown(); main.ShowHome(); };
         btnFw.Click += (s, e) => OpenFirewall();
+        btnShare.Click += (s, e) => { if (svc != null) main.ShowShare(svc, ShareHint); };
         btnPrev.Click += (s, e) => SwitchProfile(-1);
         btnNext.Click += (s, e) => SwitchProfile(1);
         btnNew.Click += (s, e) => NewProfile();
@@ -89,6 +93,21 @@ sealed class HostView : Control
         ctl.CycleProfile += () => Ui_(() => { SwitchProfile(1); Foot("Layout: " + P.Name); });
         server.RosterChanged += () => Ui_(RefreshAll);
         server.Joined += c => Ui_(() => AutoPlace(c));
+        var srv = server;
+        var sh = svc = new ShareService
+        {
+            Enabled = cfg.Share,
+            GetPeers = () => srv.Snapshot().Select(c => new Peer { Id = c.Id, Name = c.Name }).ToList(),
+            Transmit = (d, t, b) => srv.SendShare(d, t, b),
+            Throttle = d => srv.Throttle(d, 6),
+            GetClipboard = main.GetClip, SetClipboard = main.SetClip, AskAccept = main.AskFile
+        };
+        DevShare.Attach(sh);
+        srv.ShareFrame += (t, src, rest) => sh.Handle(t, src, rest);
+        srv.Left += c => sh.PeerGone(c.Id);
+        sh.Info += t => Ui_(() => Foot(t));
+        sh.Attention += main.Balloon;
+        ctl.ShareHotkey += push => Ui_(() => OnShareHotkey(push));
         ctl.SetLayout(P.Cells);
         ctl.Start();
         main.SessionActive = true;
@@ -103,11 +122,22 @@ sealed class HostView : Control
         try { BeginInvoke(a); } catch { }
     }
 
+    void OnShareHotkey(bool push)
+    {
+        int dst = ctl == null ? 0 : ctl.CurrentId;
+        if (svc == null) return;
+        if (!svc.Enabled) { Foot("Compartilhamento desligado. Clique em “Compartilhar” para ligar."); return; }
+        if (dst == 0) { Foot("Controle uma máquina primeiro (Ctrl+Alt+F1…) para enviar ou trazer texto."); return; }
+        if (push) svc.SendText(dst, main.GetClip()); else svc.RequestText(dst);
+    }
+
     void Foot(string s) { lblFoot.Text = s; footTimer.Stop(); footTimer.Start(); }
 
     void Shutdown()
     {
         footTimer.Stop();
+        main.CloseShare();
+        if (svc != null) { svc.Dispose(); svc = null; }
         if (ctl != null) { ctl.Stop(); ctl = null; }
         if (server != null) { server.Stop(); server = null; }
         main.SessionActive = false;
@@ -178,6 +208,7 @@ sealed class HostView : Control
         sb.Append("profile=").Append(P.Name).Append('\n');
         sb.Append("host=").Append(server.HostName).Append('\n');
         sb.Append("self=").Append(self).Append('\n');
+        foreach (var c in server.Snapshot()) sb.Append("peer=").Append(c.Id).Append('|').Append(c.Name).Append('\n');
         foreach (var kv in P.Cells)
             sb.Append("node=").Append(kv.Key).Append('|').Append(kv.Value.X).Append('|').Append(kv.Value.Y).Append('|')
               .Append(roster.Contains(kv.Key, StringComparer.OrdinalIgnoreCase) ? 1 : 0).Append('\n');
@@ -258,9 +289,10 @@ sealed class HostView : Control
         cMap.SetBounds(m + leftW + g, m, Math.Max(Ui.S(300), Width - 2 * m - leftW - g), bodyH);
 
         int by = Height - m - barH;
-        btnStop.SetBounds(Width - m - Ui.S(170), by, Ui.S(170), barH);
-        btnFw.SetBounds(Width - m - Ui.S(170) - Ui.S(12) - Ui.S(160), by, Ui.S(160), barH);
-        lblFoot.SetBounds(m, by, Math.Max(Ui.S(100), btnFw.Left - m - Ui.S(12)), barH);
+        btnStop.SetBounds(Width - m - Ui.S(160), by, Ui.S(160), barH);
+        btnFw.SetBounds(btnStop.Left - Ui.S(10) - Ui.S(150), by, Ui.S(150), barH);
+        btnShare.SetBounds(btnFw.Left - Ui.S(10) - Ui.S(140), by, Ui.S(140), barH);
+        lblFoot.SetBounds(m, by, Math.Max(Ui.S(100), btnShare.Left - m - Ui.S(12)), barH);
 
         int p = Ui.S(22);
         lblCodeTitle.Location = new Point(p, Ui.S(20));

@@ -24,6 +24,7 @@ sealed class HostController
     public event Action<string> Notice;
     public event Action ActiveChanged;
     public event Action CycleProfile;
+    public event Action<bool> ShareHotkey;   // true = enviar o texto copiado; false = trazer o texto de lá
 
     // Mapa: célula (x,y) de cada máquina; o host fica em (0,0). Trocado inteiro pela interface.
     volatile Dictionary<string, Point> cells = new Dictionary<string, Point>(StringComparer.OrdinalIgnoreCase);
@@ -291,12 +292,13 @@ sealed class HostController
 
         if (s.vkCode == 0x11 || s.vkCode == 0xA2 || s.vkCode == 0xA3) ctrl = !up;
         if (s.vkCode == 0x12 || s.vkCode == 0xA4 || s.vkCode == 0xA5) alt = !up;
-        if ((s.vkCode >= 0x70 && s.vkCode <= 0x78) || s.vkCode == 0x4C) // F1..F9 e L
+        if ((s.vkCode >= 0x70 && s.vkCode <= 0x78) || s.vkCode == 0x4C || s.vkCode == 0x56 || s.vkCode == 0x42) // F1..F9, L, V, B
         {
             if (!up && ctrl && alt)
             {
                 hotSwallowed.Add(s.vkCode);
                 if (s.vkCode == 0x4C) { var h = CycleProfile; if (h != null) h(); }
+                else if (s.vkCode == 0x56 || s.vkCode == 0x42) { var hs = ShareHotkey; if (hs != null) hs(s.vkCode == 0x56); }
                 else SelectMachine((int)s.vkCode - 0x6F);
                 return (IntPtr)1;
             }
