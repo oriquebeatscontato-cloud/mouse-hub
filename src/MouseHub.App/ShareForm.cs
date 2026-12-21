@@ -255,7 +255,7 @@ sealed class ShareForm : Form
         chkAllowCtl.CheckedChanged += (s, e) =>
         {
             if (syncing) return;
-            mirror.AllowControl = chkAllowCtl.Checked && mirror.Allow;
+            mirror.SetControl(chkAllowCtl.Checked);
             svc.Say(mirror.AllowControl ? "Controle das janelas espelhadas ligado: quem vê pode clicar e digitar nelas." : "Controle das janelas espelhadas desligado.");
             RefreshWin();
         };

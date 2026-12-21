@@ -14,6 +14,7 @@ sealed class MirrorWindow : Form
         public Bitmap Img;
         public string Overlay = "Aguardando a imagem…";
         public bool Ctl;
+        public string Banner = "";
         public Rectangle ImgRect()
         {
             var img = Img; if (img == null) return Rectangle.Empty;
@@ -37,11 +38,21 @@ sealed class MirrorWindow : Form
                 g.InterpolationMode = InterpolationMode.HighQualityBilinear;
                 g.DrawImage(img, (Width - w) / 2, (Height - h) / 2, w, h);
             }
+            if (!Ctl && !string.IsNullOrEmpty(Banner))
+            {
+                using (var f = Theme.F(9f, FontStyle.Bold))
+                {
+                    var sz = TextRenderer.MeasureText(Banner, f);
+                    var box = new Rectangle(6, Height - sz.Height - 12, Math.Min(Width - 12, sz.Width + 14), sz.Height + 6);
+                    using (var br = new SolidBrush(Color.FromArgb(215, 60, 64, 80))) g.FillRectangle(br, box);
+                    TextRenderer.DrawText(g, Banner, f, box, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                }
+            }
             if (Ctl)
             {
                 using (var f = Theme.F(9f, FontStyle.Bold))
                 {
-                    const string t = "CONTROLE LIGADO · Ctrl+Shift+F9 desliga";
+                    const string t = "INTERAGINDO COM A JANELA DE LÁ · Ctrl+Shift+F9 desliga (para mover a janela)";
                     var sz = TextRenderer.MeasureText(t, f);
                     var box = new Rectangle(6, Height - sz.Height - 12, sz.Width + 14, sz.Height + 6);
                     using (var br = new SolidBrush(Color.FromArgb(215, 200, 120, 20))) g.FillRectangle(br, box);
@@ -71,7 +82,7 @@ sealed class MirrorWindow : Form
     readonly Surface surf = new Surface { Dock = DockStyle.Fill };
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly ToolStripMenuItem miTop, miBorder, miCtl;
-    bool ctl;
+    bool ctl, userOff;
     readonly System.Collections.Generic.HashSet<int> heldKeys = new System.Collections.Generic.HashSet<int>();
     readonly System.Collections.Generic.HashSet<int> heldBtns = new System.Collections.Generic.HashSet<int>();
     readonly System.Diagnostics.Stopwatch moveClock = System.Diagnostics.Stopwatch.StartNew();
@@ -85,7 +96,7 @@ sealed class MirrorWindow : Form
     {
         mirror = m; src = peerId; stream = streamId;
         Text = baseTitle = peerName + " — " + title;
-        FormBorderStyle = FormBorderStyle.SizableToolWindow; ShowInTaskbar = true; TopMost = topMost;
+        FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = true; MinimizeBox = true; ShowInTaskbar = true; TopMost = topMost;
         StartPosition = FormStartPosition.Manual; BackColor = Color.Black;
         AutoScaleMode = AutoScaleMode.None;
         ClientSize = new Size(Ui.S(640), Ui.S(400)); MinimumSize = new Size(Ui.S(200), Ui.S(120));
@@ -98,7 +109,7 @@ sealed class MirrorWindow : Form
         miBorder = new ToolStripMenuItem("Sem borda (duplo clique)");
         miBorder.Click += (s, e) => ToggleBorder();
         miCtl = new ToolStripMenuItem("Controlar a janela (mouse e teclado)  Ctrl+Shift+F9");
-        miCtl.Click += (s, e) => SetControl(!ctl);
+        miCtl.Click += (s, e) => SetControl(!ctl, true);
         var miClose = new ToolStripMenuItem("Fechar o espelho");
         miClose.Click += (s, e) => Close();
         menu.Items.AddRange(new ToolStripItem[] { miCtl, miTop, miBorder, new ToolStripSeparator(), miClose });
@@ -111,7 +122,7 @@ sealed class MirrorWindow : Form
         Deactivate += (s, e) => ReleaseAll();
 
         onFrame = (s, st, jpeg) => { if (s == src && st == stream) Ui_(() => ShowFrame(jpeg)); };
-        onStatus = (s, st, text) => { if (s == src && st == stream) Ui_(() => { surf.Overlay = text; surf.Invalidate(); }); };
+        onStatus = (s, st, text) => { if (s == src && st == stream) Ui_(() => { if (text.StartsWith("#ctl=")) RemoteCtl(text == "#ctl=1"); else { surf.Overlay = text; surf.Invalidate(); } }); };
         mirror.Frame += onFrame; mirror.Status += onStatus;
     }
 
@@ -179,8 +190,18 @@ sealed class MirrorWindow : Form
         heldBtns.Clear();
     }
 
-    void SetControl(bool on)
+    // O outro computador informa se permite interagir: se sim, o controle liga sozinho (a menos que você o tenha desligado).
+    void RemoteCtl(bool allowed)
     {
+        surf.Banner = allowed ? "" : "SÓ VISUALIZAÇÃO · no outro computador, ligue Compartilhar → Janelas → “Permitir também que controlem”";
+        if (allowed && !userOff && !ctl) SetControl(true, false);
+        else if (!allowed && ctl) SetControl(false, false);
+        surf.Invalidate();
+    }
+
+    void SetControl(bool on, bool byUser)
+    {
+        if (byUser) userOff = !on;
         if (on == ctl) return;
         if (!on) ReleaseAll();
         ctl = on; surf.Ctl = on; miCtl.Checked = on;
@@ -197,7 +218,7 @@ sealed class MirrorWindow : Form
         {
             bool down = msg.Msg == WM_KEYDOWN || msg.Msg == WM_SYSKEYDOWN, up = msg.Msg == WM_KEYUP || msg.Msg == WM_SYSKEYUP;
             int vk = (int)((long)msg.WParam & 0xFF);
-            if (down && vk == 0x78 && ModifierKeys.HasFlag(Keys.Control) && ModifierKeys.HasFlag(Keys.Shift)) { SetControl(!ctl); return true; }
+            if (down && vk == 0x78 && ModifierKeys.HasFlag(Keys.Control) && ModifierKeys.HasFlag(Keys.Shift)) { SetControl(!ctl, true); return true; }
             if (ctl)
             {
                 if (down && vk == 0x73 && ModifierKeys.HasFlag(Keys.Alt)) return base.PreProcessMessage(ref msg);   // Alt+F4 fecha o espelho
@@ -217,7 +238,7 @@ sealed class MirrorWindow : Form
     void ToggleBorder()
     {
         borderless = !borderless;
-        FormBorderStyle = borderless ? FormBorderStyle.None : FormBorderStyle.SizableToolWindow;
+        FormBorderStyle = borderless ? FormBorderStyle.None : FormBorderStyle.Sizable;
         miBorder.Text = borderless ? "Com borda (duplo clique)" : "Sem borda (duplo clique)";
     }
 

@@ -73,6 +73,14 @@ sealed class MirrorService : IDisposable
 
     // ------------------------------------------------------------------ controle remoto da janela
 
+    /// <summary>Liga/desliga o controle e avisa quem está vendo (a janela espelhada liga o controle sozinha).</summary>
+    public void SetControl(bool on)
+    {
+        AllowControl = on && Allow;
+        List<Out> list; lock (gate) list = outs.Values.ToList();
+        foreach (var o in list) SendStatus(o, "#ctl=" + (AllowControl ? 1 : 0));
+    }
+
     /// <summary>tipo: 0 mover, 1 botão apertado, 2 botão solto, 3 roda, 4 tecla. a,b = posição 0..10000 na imagem.</summary>
     public void SendInput(int dst, int stream, byte kind, int a, int b, int c)
     {
@@ -256,13 +264,14 @@ sealed class MirrorService : IDisposable
 
     void Run(Out o)
     {
-        var sw = Stopwatch.StartNew(); uint frame = 0; ulong last = 0; bool paused = false; int interval = 1000 / o.Fps;
+        var sw = Stopwatch.StartNew(); uint frame = 0; ulong last = 0; bool paused = false; int interval = 1000 / o.Fps; long lastCtl = -10000;
         string endMsg = null;
         try
         {
             while (!o.Stop)
             {
                 long t0 = sw.ElapsedMilliseconds;
+                if (t0 - lastCtl >= 2000) { lastCtl = t0; SendStatus(o, "#ctl=" + (AllowControl ? 1 : 0)); }   // quem vê fica sabendo se pode interagir
                 var h = (IntPtr)o.Hwnd;
                 if (!WindowCapture.IsWindow(h)) { endMsg = "A janela “" + o.Title + "” foi fechada."; Transmit(o.Viewer, FrameType.MirrorStop, U("s|" + o.Stream)); break; }
                 if (!Allow) { endMsg = "Espelhamento desligado nesta máquina."; Transmit(o.Viewer, FrameType.MirrorStop, U("s|" + o.Stream)); break; }
