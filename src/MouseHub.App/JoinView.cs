@@ -23,6 +23,7 @@ sealed class JoinView : Control
     readonly Field fCode = new Field(), fName = new Field(), fIp = new Field();
     readonly UiButton btnConnect = new UiButton { Text = "Conectar", Kind = BtnKind.Primary };
     readonly UiButton btnBack = new UiButton { Text = "Voltar" };
+    readonly UiButton btnDiag = new UiButton { Text = "Diagnóstico de rede", Kind = BtnKind.Ghost, Font = Theme.F(9f) };
     readonly UiButton btnAdv = new UiButton { Text = "Avançado: informar o endereço do host", Kind = BtnKind.Ghost, Font = Theme.F(9f) };
 
     readonly Label lblMeT = Small("ESTA MÁQUINA"), lblMe = new Label(), lblPos = new Label(), lblHost = new Label(), lblMapT = Small("MAPA DA MESA");
@@ -45,7 +46,7 @@ sealed class JoinView : Control
         fName.Box.Text = cfg.MachineName; fName.Box.MaxLength = 24;
         fIp.Box.Text = "";
         lblIpT.Visible = fIp.Visible = false;
-        cForm.Controls.AddRange(new Control[] { lblTitle, lblSub, lblCodeT, fCode, lblNameT, fName, lblIpT, fIp, btnAdv, lblErr, btnBack, btnConnect });
+        cForm.Controls.AddRange(new Control[] { lblTitle, lblSub, lblCodeT, fCode, lblNameT, fName, lblIpT, fIp, btnAdv, lblErr, btnDiag, btnBack, btnConnect });
 
         lblMe.Font = Theme.F(22f, FontStyle.Bold); lblMe.ForeColor = Theme.Text; lblMe.BackColor = Theme.Panel; lblMe.AutoSize = false;
         lblPos.Font = Theme.F(10.5f); lblPos.ForeColor = Theme.Muted; lblPos.BackColor = Theme.Panel; lblPos.AutoSize = false;
@@ -59,6 +60,7 @@ sealed class JoinView : Control
         cMe.Visible = cMap.Visible = false;
         Controls.AddRange(new Control[] { cForm, cMe, cMap });
 
+        btnDiag.Click += (s, e) => { var d = new DiagForm(fCode.Box.Text.Trim(), fIp.Box.Text.Trim(), cfg.LastHost); d.Show(FindForm()); };
         btnBack.Click += (s, e) => { Stop(); main.ShowHome(); };
         btnConnect.Click += (s, e) => { if (busy) CancelConnect(); else Connect(fCode.Box.Text.Trim(), fIp.Box.Text.Trim()); };
         btnDisc.Click += (s, e) => { Stop(); ShowForm(); };
@@ -244,7 +246,7 @@ sealed class JoinView : Control
         int p = Ui.S(32);
         if (cForm.Visible)
         {
-            int w = Ui.S(540), h = Ui.S(470) + (advanced ? Ui.S(84) : 0);
+            int w = Ui.S(540), h = Ui.S(500) + (advanced ? Ui.S(84) : 0);
             cForm.SetBounds((Width - w) / 2, Math.Max(Ui.S(16), (Height - h) / 2), w, h);
             int iw = w - 2 * p, y = Ui.S(30);
             lblTitle.SetBounds(p, y, iw, Ui.S(36)); y += Ui.S(40);
@@ -259,8 +261,9 @@ sealed class JoinView : Control
                 fIp.SetBounds(p, y, iw, Ui.S(44)); y += Ui.S(44) + Ui.S(10);
             }
             btnAdv.SetBounds(p - Ui.S(8), y, Ui.S(320), Ui.S(30)); y += Ui.S(32);
-            lblErr.SetBounds(p, y, iw, Ui.S(56));
+            lblErr.SetBounds(p, y, iw, Ui.S(86));
             btnConnect.SetBounds(w - p - Ui.S(160), h - p - Ui.S(46), Ui.S(160), Ui.S(46));
+            btnDiag.SetBounds(p - Ui.S(8), h - p - Ui.S(38), Ui.S(170), Ui.S(30));
             btnBack.SetBounds(w - p - Ui.S(160) - Ui.S(12) - Ui.S(110), h - p - Ui.S(46), Ui.S(110), Ui.S(46));
         }
         else

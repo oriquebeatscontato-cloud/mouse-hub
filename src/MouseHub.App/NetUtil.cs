@@ -158,6 +158,94 @@ static class NetUtil
         return l.Count == 0 ? "nenhuma rede ativa" : string.Join(", ", l);
     }
 
+    [System.Runtime.InteropServices.DllImport("iphlpapi.dll")] static extern int GetBestInterface(uint dest, out int index);
+
+    static bool TryTcp(IPEndPoint ep, Nic nic, int timeoutMs, out int ms)
+    {
+        ms = 0; var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+            {
+                if (nic != null) Pin(s, nic);
+                var ar = s.BeginConnect(ep, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(timeoutMs)) return false;
+                s.EndConnect(ar); ms = (int)sw.ElapsedMilliseconds; return true;
+            }
+        }
+        catch { return false; }
+    }
+
+    static int Prefix(IPAddress m) { int n = 0; foreach (var b in m.GetAddressBytes()) for (int i = 7; i >= 0; i--) if ((b & (1 << i)) != 0) n++; return n; }
+
+    /// <summary>Relatório de rede para entender por que não conecta (interfaces, busca pelo código, rota até o principal, teste TCP por caminho, fim do log).</summary>
+    public static void Diagnose(string code, string ip, string lastHost, Action<string> say)
+    {
+        say("Mouse Hub v" + Updater.CurrentText + "   " + DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss") + "   máquina: " + Environment.MachineName);
+        var nics = Nics();
+        say("\r\nINTERFACES DE REDE ATIVAS");
+        if (nics.Count == 0) say("  nenhuma");
+        foreach (var n in nics) say("  " + n.Name + (n.Vpn ? "  [VPN/virtual]" : "") + "  " + n.Addr + "/" + Prefix(n.Mask) + "  - " + n.Desc);
+
+        IPAddress target = null; IPAddress t2; int dport = 0;
+        if (code != null && code.Length == 6)
+        {
+            say("\r\nBUSCA PELO CÓDIGO " + code.ToUpperInvariant() + " (4 s)...");
+            IPAddress via; IPAddress hint = null; IPAddress.TryParse(lastHost ?? "", out hint);
+            var ep = Discover(code, 4000, () => false, hint, out via);
+            if (ep != null) { target = ep.Address; dport = ep.Port; say("  OK: o principal respondeu em " + ep + " pela " + (via == null ? "rota padrão" : "interface " + via)); }
+            else
+            {
+                say("  Sem resposta do principal.");
+                if (!string.IsNullOrEmpty(OtherHost)) say("  Mas um principal respondeu com OUTRO código: " + OtherHost.Replace("|", " / ") + " - digite o código que aparece nele agora.");
+                else say("  Nenhum principal respondeu: o pedido não chegou, ou a resposta não voltou (VPN, firewall ou rede diferente?).");
+            }
+        }
+        if (target == null && IPAddress.TryParse((ip ?? "").Trim(), out t2)) target = t2;
+        if (target == null && IPAddress.TryParse((lastHost ?? "").Trim(), out t2)) target = t2;
+        if (target == null) { say("\r\nSem endereço do principal para testar (digite o código certo, ou use Avançado e informe o IP)."); }
+        else
+        {
+            say("\r\nROTA ATÉ O PRINCIPAL " + target);
+            try
+            {
+                int idx; int r = GetBestInterface(BitConverter.ToUInt32(target.GetAddressBytes(), 0), out idx);
+                var best = nics.FirstOrDefault(n => n.Index == idx);
+                say("  O Windows escolhe sair por: " + (r != 0 ? "(não foi possível descobrir)" : best != null ? best.Name + (best.Vpn ? "  [VPN/virtual] <-- suspeito: o tráfego local pode estar indo para o túnel" : "") : "interface #" + idx));
+            }
+            catch { say("  (não foi possível descobrir a rota)"); }
+            var ports = new List<int>(); if (dport > 0) ports.Add(dport);
+            for (int q = 47901; q <= 47905; q++) if (!ports.Contains(q)) ports.Add(q);
+            say("\r\nTESTE DE CONEXÃO TCP (portas " + string.Join(", ", ports) + ")");
+            var paths = new List<Nic> { null };
+            foreach (var n in nics) if (n.Contains(target)) paths.Add(n);
+            bool any = false;
+            foreach (var pth in paths)
+            {
+                string name = pth == null ? "rota padrão" : pth.Name + (pth.Vpn ? " [VPN]" : "");
+                string res = "";
+                foreach (var port in ports)
+                {
+                    int ms;
+                    if (TryTcp(new IPEndPoint(target, port), pth, 700, out ms)) { res += " " + port + ":OK(" + ms + "ms)"; any = true; }
+                }
+                say("  por " + name + ": " + (res.Length == 0 ? "nenhuma porta respondeu" : res.Trim()));
+            }
+            say(any ? "  => Há caminho até o principal." : "  => NENHUM caminho respondeu: bloqueio de firewall/VPN, ou o principal não está aberto/na mesma rede.");
+        }
+
+        say("\r\nFIM DO LOG LOCAL");
+        try
+        {
+            var f = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MouseHub", "mousehub.log");
+            string[] lines;
+            using (var fs = new System.IO.FileStream(f, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
+            using (var rd = new System.IO.StreamReader(fs, Encoding.UTF8)) lines = rd.ReadToEnd().Split('\n');
+            foreach (var l in lines.Skip(Math.Max(0, lines.Length - 25))) if (l.Trim().Length > 0) say("  " + l.TrimEnd());
+        }
+        catch { say("  (sem log ainda)"); }
+    }
+
     static Socket NewUdp(Nic n)
     {
         try

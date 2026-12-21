@@ -93,6 +93,15 @@ static class DevShare
                         }
                         case "winput":   // winput|alvo|fluxo|tipo|a|b|c
                             mir.SendInput(id(f[1]), int.Parse(f[2]), byte.Parse(f[3]), int.Parse(f[4]), int.Parse(f[5]), int.Parse(f[6])); break;
+                        case "diag":   // diag|codigo|arquivo.png
+                        {
+                            var main2 = System.Windows.Forms.Application.OpenForms[0];
+                            DiagForm df = null;
+                            main2.Invoke(new Action(() => { df = new DiagForm(f[1], "", ""); df.Show(); }));
+                            System.Threading.Thread.Sleep(14000);
+                            main2.Invoke(new Action(() => { using (var bmp = new System.Drawing.Bitmap(df.Width, df.Height)) { df.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, df.Width, df.Height)); bmp.Save(f[2], System.Drawing.Imaging.ImageFormat.Png); } df.Close(); }));
+                            Log.W("DEV diag salvo"); break;
+                        }
                         case "wsave":
                         {
                             byte[] last = null; lock (mir) { }
