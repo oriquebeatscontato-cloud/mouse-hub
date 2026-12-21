@@ -17,6 +17,7 @@ sealed class MirrorService : IDisposable
     const int ChunkData = 58000;
 
     public volatile bool Allow;
+    public volatile bool AllowControl;      // deixa quem vê clicar e digitar na janela (desligado por padrão)
     public Func<int, byte, byte[], bool> Transmit = (d, t, b) => false;
     public Func<int, string> NameOf = id => "máquina " + id;
     public event Action<string> Info;
@@ -26,7 +27,7 @@ sealed class MirrorService : IDisposable
     public event Action<int, int, string> Status;         // (origem, fluxo, texto; "" = normal)
     public event Action Changed;
 
-    sealed class Out { public int Viewer, Stream, MaxW = 1600, Fps = 10; public long Hwnd; public string Title = ""; public volatile bool Stop; }
+    sealed class Out { public bool CtlWarned; public int Viewer, Stream, MaxW = 1600, Fps = 10; public long Hwnd; public string Title = ""; public volatile bool Stop; }
     sealed class Asm { public uint Frame; public int Count, Got; public byte[][] Parts; }
 
     readonly object gate = new object();
@@ -70,6 +71,52 @@ sealed class MirrorService : IDisposable
         if (was) Transmit(dst, FrameType.MirrorStop, U("v|" + stream));
     }
 
+    // ------------------------------------------------------------------ controle remoto da janela
+
+    /// <summary>tipo: 0 mover, 1 botão apertado, 2 botão solto, 3 roda, 4 tecla. a,b = posição 0..10000 na imagem.</summary>
+    public void SendInput(int dst, int stream, byte kind, int a, int b, int c)
+    {
+        var d = new byte[15];
+        BitConverter.GetBytes((ushort)stream).CopyTo(d, 0); d[2] = kind;
+        BitConverter.GetBytes(a).CopyTo(d, 3); BitConverter.GetBytes(b).CopyTo(d, 7); BitConverter.GetBytes(c).CopyTo(d, 11);
+        Transmit(dst, FrameType.MirrorInput, d);
+    }
+
+    void OnInput(int src, byte[] d)
+    {
+        if (d.Length < 15) return;
+        int stream = BitConverter.ToUInt16(d, 0); byte kind = d[2];
+        int a = BitConverter.ToInt32(d, 3), b = BitConverter.ToInt32(d, 7), c = BitConverter.ToInt32(d, 11);
+        Out o; lock (gate) outs.TryGetValue(Key(src, stream), out o);
+        if (o == null) return;
+        if (!AllowControl)
+        {
+            if (!o.CtlWarned) { o.CtlWarned = true; SendStatus(o, "O controle está desligado nesta máquina (só visualização)."); Say(NameOf(src) + " tentou controlar a janela, mas o controle está desligado."); }
+            return;
+        }
+        var h = (IntPtr)o.Hwnd;
+        if (!WindowCapture.IsWindow(h)) return;
+        if (kind == 4)
+        {
+            WindowCapture.Focus(h);
+            if (Program.DryRun) { Log.W("mirror entrada: tecla vk=" + a + " scan=" + b + " flags=" + c); return; }
+            Injector.Inject(new InputMessage(MsgType.Key, a, b, c));
+            return;
+        }
+        var r = WindowCapture.FrameRect(h);
+        int x = r.X + Math.Max(0, Math.Min(10000, a)) * (r.Width - 1) / 10000, y = r.Y + Math.Max(0, Math.Min(10000, b)) * (r.Height - 1) / 10000;
+        if (kind == 1) WindowCapture.Focus(h);
+        if (Program.DryRun) { Log.W("mirror entrada: tipo=" + kind + " c=" + c + " -> tela " + x + "," + y + " (janela " + r + ")"); return; }
+        Injector.Inject(new InputMessage(MsgType.Pos, x - Native.GetSystemMetrics(76), y - Native.GetSystemMetrics(77)));
+        if (kind == 1 || kind == 2)
+        {
+            bool down = kind == 1;
+            uint f = c == 1 ? (down ? Native.RIGHTDOWN : Native.RIGHTUP) : c == 2 ? (down ? Native.MIDDLEDOWN : Native.MIDDLEUP) : (down ? Native.LEFTDOWN : Native.LEFTUP);
+            Injector.Inject(new InputMessage(MsgType.Mouse, (int)f, 0));
+        }
+        else if (kind == 3) Injector.Inject(new InputMessage(MsgType.Mouse, (int)Native.WHEEL, c));
+    }
+
     // ------------------------------------------------------------------ entrada de quadros
 
     public void Handle(byte type, int src, byte[] rest)
@@ -83,6 +130,7 @@ sealed class MirrorService : IDisposable
                 case FrameType.MirrorStart: OnStart(src, rest); break;
                 case FrameType.MirrorStop: OnStop(src, rest); break;
                 case FrameType.Video: OnVideo(src, rest); break;
+                case FrameType.MirrorInput: OnInput(src, rest); break;
             }
         }
         catch (Exception ex) { Log.W("mirror erro: " + ex.GetType().Name + " " + ex.Message); }
@@ -253,7 +301,7 @@ sealed class MirrorService : IDisposable
     /// <summary>Desligou "permitir espelhar": encerra tudo o que estava saindo.</summary>
     public void DisableAll()
     {
-        Allow = false;
+        Allow = false; AllowControl = false;
         lock (gate) foreach (var o in outs.Values) o.Stop = true;
     }
 

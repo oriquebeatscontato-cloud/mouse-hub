@@ -67,7 +67,8 @@ static class FrameType
     public const byte MirrorStart = 20; // "fluxo|handle|larguraMax|fps"
     public const byte MirrorStop = 21;  // "v|fluxo" (visualizador encerra) ou "s|fluxo" (origem encerrou)
     public const byte Video = 22;
-    public static bool IsShare(byte t) { return t >= Clip && t <= Video; }
+    public const byte MirrorInput = 23; // visualizador -> origem: [fluxo:2][tipo:1][a:4][b:4][c:4]
+    public static bool IsShare(byte t) { return t >= Clip && t <= MirrorInput; }
 }
 
 /// <summary>Quadro TCP: [tamanho:2 LE][tipo:1][carga]. O tamanho conta o tipo + carga.</summary>

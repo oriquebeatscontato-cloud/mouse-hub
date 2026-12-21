@@ -48,7 +48,7 @@ sealed class ShareForm : Form
     readonly UiButton tabWin = new UiButton { Text = "Janelas", Kind = BtnKind.Secondary };
     readonly MirrorService mirror;
     readonly Panel pnlWin = new Panel { BackColor = Theme.Bg, Visible = false };
-    readonly CheckBox chkAllowWin = new CheckBox(), chkTop = new CheckBox();
+    readonly CheckBox chkAllowWin = new CheckBox(), chkTop = new CheckBox(), chkAllowCtl = new CheckBox();
     readonly ComboBox cmbWin = new ComboBox();
     readonly ListBox lstWin = new ListBox();
     readonly UiButton btnWinList = new UiButton { Text = "Ver janelas", Kind = BtnKind.Secondary };
@@ -235,21 +235,28 @@ sealed class ShareForm : Form
     {
         lblWinAllowT.Text = "ESPELHAR JANELAS DESTE COMPUTADOR"; lblWinViewT.Text = "VER UMA JANELA DE OUTRO COMPUTADOR";
         foreach (var l in new[] { lblWinAllowT, lblWinViewT }) { l.Font = Theme.F(8.5f, FontStyle.Bold); l.ForeColor = Theme.Muted; l.AutoSize = true; }
-        chkAllowWin.Text = "Permitir que outros vejam janelas deste computador"; chkTop.Text = "Manter a janela espelhada por cima de tudo";
-        foreach (var c in new[] { chkAllowWin, chkTop }) { c.Font = Theme.F(10f, FontStyle.Bold); c.ForeColor = Theme.Text; c.FlatStyle = FlatStyle.Flat; c.AutoSize = false; c.Cursor = Cursors.Hand; }
+        chkAllowWin.Text = "Permitir que outros vejam janelas deste computador"; chkAllowCtl.Text = "Permitir também que controlem a janela (mouse e teclado)"; chkTop.Text = "Manter a janela espelhada por cima de tudo";
+        foreach (var c in new[] { chkAllowWin, chkAllowCtl, chkTop }) { c.Font = Theme.F(10f, FontStyle.Bold); c.ForeColor = Theme.Text; c.FlatStyle = FlatStyle.Flat; c.AutoSize = false; c.Cursor = Cursors.Hand; }
         chkTop.Checked = true;
         lblWinInfo.Font = Theme.F(9f); lblWinInfo.ForeColor = Theme.Muted; lblWinInfo.AutoSize = false;
         lblWinNote.Font = Theme.F(9f); lblWinNote.ForeColor = Theme.Muted; lblWinNote.AutoSize = false;
-        lblWinNote.Text = "Só visualização, com o conteúdo da janela escolhida. Começa desligado; para ligar, é preciso estar neste computador. Janela minimizada não aparece.";
+        lblWinNote.Text = "Mostra a janela escolhida; com o controle liberado lá, quem vê pode clicar e digitar nela (a janela vem para frente no outro computador). Começa desligado; para ligar, é preciso estar neste computador. Janela minimizada não aparece.";
         cmbWin.DropDownStyle = ComboBoxStyle.DropDownList; cmbWin.FlatStyle = FlatStyle.Flat; cmbWin.BackColor = Theme.Panel2; cmbWin.ForeColor = Theme.Text; cmbWin.Font = Theme.F(10.5f);
         lstWin.BackColor = Theme.Panel; lstWin.ForeColor = Theme.Text; lstWin.BorderStyle = BorderStyle.None; lstWin.Font = Theme.F(9.5f); lstWin.IntegralHeight = false;
-        pnlWin.Controls.AddRange(new Control[] { lblWinAllowT, chkAllowWin, lblWinInfo, lblWinViewT, cmbWin, btnWinList, lstWin, btnWinOpen, chkTop, lblWinNote });
+        pnlWin.Controls.AddRange(new Control[] { lblWinAllowT, chkAllowWin, chkAllowCtl, lblWinInfo, lblWinViewT, cmbWin, btnWinList, lstWin, btnWinOpen, chkTop, lblWinNote });
 
         chkAllowWin.CheckedChanged += (s, e) =>
         {
             if (syncing) return;
             if (chkAllowWin.Checked) { mirror.Allow = true; svc.Say("Espelhamento de janelas ligado nesta máquina."); }
             else { mirror.DisableAll(); svc.Say("Espelhamento de janelas desligado."); }
+            RefreshWin();
+        };
+        chkAllowCtl.CheckedChanged += (s, e) =>
+        {
+            if (syncing) return;
+            mirror.AllowControl = chkAllowCtl.Checked && mirror.Allow;
+            svc.Say(mirror.AllowControl ? "Controle das janelas espelhadas ligado: quem vê pode clicar e digitar nelas." : "Controle das janelas espelhadas desligado.");
             RefreshWin();
         };
         btnWinList.Click += (s, e) => { var p = WinPeer(); if (p != null) { lstWin.Items.Clear(); mirror.RequestList(p.Id); } };
@@ -295,9 +302,9 @@ sealed class ShareForm : Form
 
     void RefreshWin()
     {
-        syncing = true; chkAllowWin.Checked = mirror.Allow; syncing = false;
+        syncing = true; chkAllowWin.Checked = mirror.Allow; chkAllowCtl.Checked = mirror.AllowControl; chkAllowCtl.Enabled = mirror.Allow; syncing = false;
         var act = mirror.ActiveOut();
-        lblWinInfo.Text = act.Length > 0 ? "Sendo espelhado agora: " + string.Join("; ", act) : (mirror.Allow ? "Ligado. Nenhuma janela sendo espelhada agora." : "Desligado.");
+        lblWinInfo.Text = (act.Length > 0 ? "Sendo espelhado agora: " + string.Join("; ", act) : (mirror.Allow ? "Ligado. Nenhuma janela sendo espelhada agora." : "Desligado.")) + (mirror.AllowControl ? "  Controle liberado." : "");
         lblWinInfo.ForeColor = act.Length > 0 ? Theme.Warn : Theme.Muted;
         bool has = cmbWin.Items.Count > 0;
         cmbWin.Enabled = btnWinList.Enabled = btnWinOpen.Enabled = has;
@@ -307,7 +314,8 @@ sealed class ShareForm : Form
     {
         int y = 0;
         lblWinAllowT.Location = new Point(p, y); y += Ui.S(22);
-        chkAllowWin.SetBounds(p, y, w, Ui.S(28)); y += Ui.S(30);
+        chkAllowWin.SetBounds(p, y, w, Ui.S(28)); y += Ui.S(28);
+        chkAllowCtl.SetBounds(p + Ui.S(18), y, w - Ui.S(18), Ui.S(28)); y += Ui.S(30);
         lblWinInfo.SetBounds(p, y, w, Ui.S(34)); y += Ui.S(40);
         lblWinViewT.Location = new Point(p, y); y += Ui.S(22);
         btnWinList.SetBounds(p + w - Ui.S(120), y, Ui.S(120), Ui.S(32));
@@ -315,7 +323,7 @@ sealed class ShareForm : Form
         lstWin.SetBounds(p, y, w, Ui.S(112)); y += Ui.S(118);
         btnWinOpen.SetBounds(p + w - Ui.S(200), y, Ui.S(200), Ui.S(36));
         chkTop.SetBounds(p, y + Ui.S(4), w - Ui.S(210), Ui.S(28)); y += Ui.S(40);
-        lblWinNote.SetBounds(p, y, w, Ui.S(40));
+        lblWinNote.SetBounds(p, y, w, Ui.S(54));
     }
 
     // ---------------------------------------------------------------- aba Áudio

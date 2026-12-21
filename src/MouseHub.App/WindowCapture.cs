@@ -72,6 +72,31 @@ static class WindowCapture
         return res.Take(80).ToList();
     }
 
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+
+    /// <summary>Retângulo, em coordenadas da tela, que a imagem capturada cobre.</summary>
+    public static Rectangle FrameRect(IntPtr h)
+    {
+        RECT fb;
+        if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out fb, Marshal.SizeOf(typeof(RECT))) == 0 && fb.R > fb.L && fb.B > fb.T)
+            return Rectangle.FromLTRB(fb.L, fb.T, fb.R, fb.B);
+        RECT wr; GetWindowRect(h, out wr);
+        return Rectangle.FromLTRB(wr.L, wr.T, wr.R, wr.B);
+    }
+
+    /// <summary>Traz a janela para frente (o Windows só deixa se simularmos uma tecla Alt antes).</summary>
+    public static void Focus(IntPtr h)
+    {
+        if (GetForegroundWindow() == h) return;
+        if (IsIconic(h)) ShowWindow(h, 9);
+        keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero);
+        BringWindowToTop(h); SetForegroundWindow(h);
+    }
+
     /// <summary>Imagem atual da janela (reduzida se passar de maxW). Null se minimizada ou fechada.</summary>
     public static Bitmap Grab(IntPtr h, int maxW)
     {

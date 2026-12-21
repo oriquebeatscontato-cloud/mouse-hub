@@ -13,6 +13,7 @@ static class DevShare
     public static void AttachMirror(MirrorService m)
     {
         if (Environment.GetEnvironmentVariable("MOUSEHUB_MIRROR") == "1") m.Allow = true;
+        if (Environment.GetEnvironmentVariable("MOUSEHUB_MIRROR_CTL") == "1") m.AllowControl = true;
         mir = m;
         m.Listed += (id, l) => Log.W("DEV janelas de " + id + ": " + l.Count + " | " + string.Join(" # ", l.Take(8).Select(x => x.Proc + ":" + x.Title)));
         m.Status += (s, st, t) => Log.W("DEV mirror status [" + t + "]");
@@ -90,6 +91,8 @@ static class DevShare
                             }));
                             break;
                         }
+                        case "winput":   // winput|alvo|fluxo|tipo|a|b|c
+                            mir.SendInput(id(f[1]), int.Parse(f[2]), byte.Parse(f[3]), int.Parse(f[4]), int.Parse(f[5]), int.Parse(f[6])); break;
                         case "wsave":
                         {
                             byte[] last = null; lock (mir) { }

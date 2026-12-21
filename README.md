@@ -66,3 +66,7 @@ Aba **Janelas** em "Compartilhar". Não vira segundo monitor: mostra, numa janel
 - Quem vê escolhe a máquina, clica "Ver janelas", seleciona e abre. A captura usa `PrintWindow`, então funciona mesmo com a janela coberta; minimizada pausa.
 - Quadros JPEG (até 1600 px, ~10 fps), só enviados quando a imagem muda; descartados se a rede atrasar.
 - A conexão não é criptografada (só rede local). Em notebook corporativo, captura de tela pode ser vista como acesso remoto pela política da empresa.
+
+### Controlar a janela espelhada
+
+Na máquina que mostra a janela, a aba Janelas tem "Permitir também que controlem a janela (mouse e teclado)" (desligado por padrão, só liga com o espelhamento ligado). Quem vê ativa o controle no menu do botão direito da janela espelhada ou com **Ctrl+Shift+F9** (o mesmo atalho desliga). Cliques, rolagem e teclas viram entrada real na janela de lá, que é trazida para frente; o cursor real daquele computador se move. Alt+F4 não é repassado.
