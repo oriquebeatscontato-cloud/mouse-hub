@@ -17,6 +17,7 @@ sealed class HostView : Control
     HostController ctl;
     ShareService svc;
     AudioService audio;
+    MirrorService mirror;
 
     readonly Card cSession = new Card(), cMachines = new Card(), cMap = new Card();
     readonly Label lblCodeTitle = Small("CÓDIGO DA SESSÃO"), lblCode = new Label(), lblAddr = new Label(), lblHelp = new Label();
@@ -65,7 +66,7 @@ sealed class HostView : Control
         btnCopy.Click += (s, e) => CopyCode();
         btnStop.Click += (s, e) => { Shutdown(); main.ShowHome(); };
         btnFw.Click += (s, e) => OpenFirewall();
-        btnShare.Click += (s, e) => { if (svc != null) main.ShowShare(svc, audio, ShareHint); };
+        btnShare.Click += (s, e) => { if (svc != null) main.ShowShare(svc, audio, mirror, ShareHint); };
         btnPrev.Click += (s, e) => SwitchProfile(-1);
         btnNext.Click += (s, e) => SwitchProfile(1);
         btnNew.Click += (s, e) => NewProfile();
@@ -113,7 +114,11 @@ sealed class HostView : Control
         au.Info += sh.Say;
         srv.SinkChanged += (id, name) => au.SetSinkInfo(id, name);
         DevShare.Attach(sh, au);
-        srv.ShareFrame += (t, src, rest) => { sh.Handle(t, src, rest); au.Handle(t, src, rest); };
+        var mi = mirror = new MirrorService { Transmit = (d, t, b) => srv.SendShare(d, t, b), NameOf = au.NameOf };
+        mi.Info += sh.Say; mi.Attention += main.Balloon;
+        srv.Left += c => mi.PeerGone(c.Id);
+        DevShare.AttachMirror(mi);
+        srv.ShareFrame += (t, src, rest) => { sh.Handle(t, src, rest); au.Handle(t, src, rest); mi.Handle(t, src, rest); };
         srv.Left += c => sh.PeerGone(c.Id);
         sh.Info += t => Ui_(() => Foot(t));
         sh.Attention += main.Balloon;
@@ -149,6 +154,7 @@ sealed class HostView : Control
         main.CloseShare();
         if (svc != null) { svc.Dispose(); svc = null; }
         if (audio != null) { audio.Dispose(); audio = null; }
+        if (mirror != null) { mirror.Dispose(); mirror = null; }
         if (ctl != null) { ctl.Stop(); ctl = null; }
         if (server != null) { server.Stop(); server = null; }
         main.SessionActive = false;

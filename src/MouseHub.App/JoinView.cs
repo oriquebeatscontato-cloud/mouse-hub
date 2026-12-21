@@ -13,6 +13,7 @@ sealed class JoinView : Control
     ClientLink link;
     ShareService svc;
     AudioService audio;
+    MirrorService mirror;
     volatile List<Peer> peers = new List<Peer>();
     bool connected, busy, advanced, active;
 
@@ -52,7 +53,7 @@ sealed class JoinView : Control
         pillActive.BackColor = Theme.Panel; pillActive.Set("Em espera", Theme.Muted);
         map.BackColor = Theme.Panel;
         lblNote.Font = Theme.F(9f); lblNote.ForeColor = Theme.Accent; lblNote.BackColor = Theme.Panel; lblNote.AutoSize = false;
-        btnShare.Click += (s, e) => { if (svc != null) main.ShowShare(svc, audio, null); };
+        btnShare.Click += (s, e) => { if (svc != null) main.ShowShare(svc, audio, mirror, null); };
         cMe.Controls.AddRange(new Control[] { lblMeT, lblMe, pillActive, lblPos, lblNote, lblHost, btnShare, btnDisc });
         cMap.Controls.AddRange(new Control[] { lblMapT, map });
         cMe.Visible = cMap.Visible = false;
@@ -114,8 +115,11 @@ sealed class JoinView : Control
         };
         au.Info += sh.Say;
         DevShare.Attach(sh, au);
-        lk.ShareFrame += (t, src, rest) => { sh.Handle(t, src, rest); au.Handle(t, src, rest); };
-        lk.SessionEnded += () => { sh.ResetAll(); au.SessionLost(); };
+        var mi = mirror = new MirrorService { Transmit = (d, t, b) => lk.SendShare(d, t, b), NameOf = au.NameOf };
+        mi.Info += sh.Say; mi.Attention += main.Balloon;
+        DevShare.AttachMirror(mi);
+        lk.ShareFrame += (t, src, rest) => { sh.Handle(t, src, rest); au.Handle(t, src, rest); mi.Handle(t, src, rest); };
+        lk.SessionEnded += () => { sh.ResetAll(); au.SessionLost(); mi.ResetAll(); };
         sh.Info += t => Ui_(() => lblNote.Text = t);
         sh.Attention += main.Balloon;
         link.Start(code, name, ip);
@@ -128,6 +132,7 @@ sealed class JoinView : Control
         main.CloseShare();
         if (svc != null) { svc.Dispose(); svc = null; }
         if (audio != null) { audio.Dispose(); audio = null; }
+        if (mirror != null) { mirror.Dispose(); mirror = null; }
         if (link != null) { link.Stop(); link = null; }
         main.SessionActive = false; connected = false; busy = false; active = false;
     }

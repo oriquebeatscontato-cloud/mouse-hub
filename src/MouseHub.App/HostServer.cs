@@ -86,6 +86,7 @@ sealed class HostServer
     {
         var c = Get(dst);
         if (c == null || !c.Alive) return false;
+        if (type == FrameType.Video && c.Pending > 30) return true;      // imagem atrasada: descarta, sem travar o mouse
         var body = new byte[2 + rest.Length];
         body[0] = (byte)dst; body[1] = 0;
         Buffer.BlockCopy(rest, 0, body, 2, rest.Length);
@@ -146,6 +147,7 @@ sealed class HostServer
             }
             return;
         }
+        if (type == FrameType.Video) { if (t.Pending <= 30) t.Send(Wire.Build(type, payload)); return; }
         t.Send(Wire.Build(type, payload));
         while (t.Alive && t.Pending > 12) t.Drained.WaitOne(100);   // contrapressão: segura quem envia
     }

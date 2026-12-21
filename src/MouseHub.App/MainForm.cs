@@ -182,10 +182,10 @@ sealed class MainForm : Form
     }
 
     ShareForm shareForm;
-    public void ShowShare(ShareService svc, AudioService audio, string hint)
+    public void ShowShare(ShareService svc, AudioService audio, MirrorService mirror, string hint)
     {
         if (shareForm != null && !shareForm.IsDisposed) { shareForm.Activate(); return; }
-        shareForm = new ShareForm(this, svc, audio, hint);
+        shareForm = new ShareForm(this, svc, audio, mirror, hint);
         shareForm.FormClosed += (s, e) => shareForm = null;
         shareForm.Show(this);
     }

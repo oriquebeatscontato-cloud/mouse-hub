@@ -45,6 +45,15 @@ sealed class ShareForm : Form
     readonly Panel pnlFiles = new Panel { BackColor = Theme.Bg }, pnlAudio = new Panel { BackColor = Theme.Bg, Visible = false };
     readonly UiButton tabFiles = new UiButton { Text = "Texto e arquivos", Kind = BtnKind.Primary };
     readonly UiButton tabAudio = new UiButton { Text = "Áudio", Kind = BtnKind.Secondary };
+    readonly UiButton tabWin = new UiButton { Text = "Janelas", Kind = BtnKind.Secondary };
+    readonly MirrorService mirror;
+    readonly Panel pnlWin = new Panel { BackColor = Theme.Bg, Visible = false };
+    readonly CheckBox chkAllowWin = new CheckBox(), chkTop = new CheckBox();
+    readonly ComboBox cmbWin = new ComboBox();
+    readonly ListBox lstWin = new ListBox();
+    readonly UiButton btnWinList = new UiButton { Text = "Ver janelas", Kind = BtnKind.Secondary };
+    readonly UiButton btnWinOpen = new UiButton { Text = "Espelhar esta janela", Kind = BtnKind.Primary };
+    readonly Label lblWinAllowT = new Label(), lblWinInfo = new Label(), lblWinViewT = new Label(), lblWinNote = new Label();
     readonly CheckBox chkSend = new CheckBox(), chkSink = new CheckBox();
     readonly ComboBox cmbDev = new ComboBox();
     readonly TrackBar trkVol = new TrackBar { Minimum = 0, Maximum = 150, TickStyle = TickStyle.None, BackColor = Theme.Bg };
@@ -64,9 +73,9 @@ sealed class ShareForm : Form
     readonly Action<string> onInfo, onProg;
     readonly MainForm main;
 
-    public ShareForm(MainForm m, ShareService s, AudioService a, string hotkeyHint)
+    public ShareForm(MainForm m, ShareService s, AudioService a, MirrorService mi, string hotkeyHint)
     {
-        main = m; svc = s; audio = a; cfg = m.Cfg;
+        main = m; svc = s; audio = a; mirror = mi; cfg = m.Cfg;
         Text = "Compartilhar";
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent; BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.F(10f);
@@ -87,9 +96,12 @@ sealed class ShareForm : Form
 
         pnlFiles.Controls.AddRange(new Control[] { chk, lblSub, lblTo, cmb, btnText, btnPull, btnFile, drop, lblProg, btnCancel });
         BuildAudioTab();
-        Controls.AddRange(new Control[] { lblTitle, tabFiles, tabAudio, pnlFiles, pnlAudio, log, lblHot, btnFolder });
-        tabFiles.Click += (s2, e2) => ShowTab(false);
-        tabAudio.Click += (s2, e2) => ShowTab(true);
+        BuildWinTab();
+        Dark(cmb); Dark(cmbDev); Dark(cmbWin);
+        Controls.AddRange(new Control[] { lblTitle, tabFiles, tabAudio, tabWin, pnlFiles, pnlAudio, pnlWin, log, lblHot, btnFolder });
+        tabFiles.Click += (s2, e2) => ShowTab(0);
+        tabAudio.Click += (s2, e2) => ShowTab(1);
+        tabWin.Click += (s2, e2) => ShowTab(2);
 
         chk.CheckedChanged += (s, e) => { svc.Enabled = chk.Checked; cfg.Share = chk.Checked; cfg.Save(); UpdateState(); };
         btnText.Click += (s, e) => { var d = Dest(); if (d != null) svc.SendText(d.Id, main.GetClip()); };
@@ -139,6 +151,16 @@ sealed class ShareForm : Form
             int idx = cur == null ? -1 : peers.FindIndex(p => p.Id == cur.P.Id);
             cmb.SelectedIndex = idx >= 0 ? idx : (cmb.Items.Count > 0 ? 0 : -1);
         }
+        var curW = cmbWin.SelectedItem as PeerItem;
+        var oldW = string.Join(",", cmbWin.Items.Cast<PeerItem>().Select(x => x.P.Id + ":" + x.P.Name));
+        if (sig != oldW)
+        {
+            cmbWin.Items.Clear();
+            foreach (var pr in peers) cmbWin.Items.Add(new PeerItem { P = pr });
+            int iw = curW == null ? -1 : peers.FindIndex(x => x.Id == curW.P.Id);
+            cmbWin.SelectedIndex = iw >= 0 ? iw : (cmbWin.Items.Count > 0 ? 0 : -1);
+            RefreshWin();
+        }
         UpdateState();
     }
 
@@ -180,13 +202,120 @@ sealed class ShareForm : Form
         svc.SendFiles(d.Id, files);
     }
 
-    void ShowTab(bool audioTab)
+    static void Dark(ComboBox c)
     {
-        pnlFiles.Visible = !audioTab; pnlAudio.Visible = audioTab;
-        tabFiles.Kind = audioTab ? BtnKind.Secondary : BtnKind.Primary; tabAudio.Kind = audioTab ? BtnKind.Primary : BtnKind.Secondary;
-        tabFiles.Invalidate(); tabAudio.Invalidate();
-        lblHot.Visible = btnFolder.Visible = !audioTab;
-        if (audioTab) RefreshAudio();
+        c.DrawMode = DrawMode.OwnerDrawFixed; c.ItemHeight = Ui.S(24);
+        c.DrawItem += (s, e) =>
+        {
+            if (e.Index < 0) return;
+            bool hot = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
+            using (var br = new SolidBrush(hot ? Theme.AccentDim : Theme.Panel2)) e.Graphics.FillRectangle(br, e.Bounds);
+            var r = new Rectangle(e.Bounds.X + Ui.S(6), e.Bounds.Y, e.Bounds.Width - Ui.S(8), e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, c.Items[e.Index].ToString(), c.Font, r, Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        };
+    }
+
+    public void SelectTab(int tab) { ShowTab(tab); }
+
+    void ShowTab(int tab)
+    {
+        pnlFiles.Visible = tab == 0; pnlAudio.Visible = tab == 1; pnlWin.Visible = tab == 2;
+        tabFiles.Kind = tab == 0 ? BtnKind.Primary : BtnKind.Secondary; tabAudio.Kind = tab == 1 ? BtnKind.Primary : BtnKind.Secondary; tabWin.Kind = tab == 2 ? BtnKind.Primary : BtnKind.Secondary;
+        tabFiles.Invalidate(); tabAudio.Invalidate(); tabWin.Invalidate();
+        lblHot.Visible = btnFolder.Visible = tab == 0;
+        if (tab == 1) RefreshAudio();
+        if (tab == 2) RefreshWin();
+    }
+
+    // ---------------------------------------------------------------- aba Janelas
+
+    sealed class WinItem { public WinInfo W; public override string ToString() { return W.ToString(); } }
+
+    void BuildWinTab()
+    {
+        lblWinAllowT.Text = "ESPELHAR JANELAS DESTE COMPUTADOR"; lblWinViewT.Text = "VER UMA JANELA DE OUTRO COMPUTADOR";
+        foreach (var l in new[] { lblWinAllowT, lblWinViewT }) { l.Font = Theme.F(8.5f, FontStyle.Bold); l.ForeColor = Theme.Muted; l.AutoSize = true; }
+        chkAllowWin.Text = "Permitir que outros vejam janelas deste computador"; chkTop.Text = "Manter a janela espelhada por cima de tudo";
+        foreach (var c in new[] { chkAllowWin, chkTop }) { c.Font = Theme.F(10f, FontStyle.Bold); c.ForeColor = Theme.Text; c.FlatStyle = FlatStyle.Flat; c.AutoSize = false; c.Cursor = Cursors.Hand; }
+        chkTop.Checked = true;
+        lblWinInfo.Font = Theme.F(9f); lblWinInfo.ForeColor = Theme.Muted; lblWinInfo.AutoSize = false;
+        lblWinNote.Font = Theme.F(9f); lblWinNote.ForeColor = Theme.Muted; lblWinNote.AutoSize = false;
+        lblWinNote.Text = "Só visualização, com o conteúdo da janela escolhida. Começa desligado; para ligar, é preciso estar neste computador. Janela minimizada não aparece.";
+        cmbWin.DropDownStyle = ComboBoxStyle.DropDownList; cmbWin.FlatStyle = FlatStyle.Flat; cmbWin.BackColor = Theme.Panel2; cmbWin.ForeColor = Theme.Text; cmbWin.Font = Theme.F(10.5f);
+        lstWin.BackColor = Theme.Panel; lstWin.ForeColor = Theme.Text; lstWin.BorderStyle = BorderStyle.None; lstWin.Font = Theme.F(9.5f); lstWin.IntegralHeight = false;
+        pnlWin.Controls.AddRange(new Control[] { lblWinAllowT, chkAllowWin, lblWinInfo, lblWinViewT, cmbWin, btnWinList, lstWin, btnWinOpen, chkTop, lblWinNote });
+
+        chkAllowWin.CheckedChanged += (s, e) =>
+        {
+            if (syncing) return;
+            if (chkAllowWin.Checked) { mirror.Allow = true; svc.Say("Espelhamento de janelas ligado nesta máquina."); }
+            else { mirror.DisableAll(); svc.Say("Espelhamento de janelas desligado."); }
+            RefreshWin();
+        };
+        btnWinList.Click += (s, e) => { var p = WinPeer(); if (p != null) { lstWin.Items.Clear(); mirror.RequestList(p.Id); } };
+        btnWinOpen.Click += (s, e) => OpenSelectedWin();
+        lstWin.DoubleClick += (s, e) => OpenSelectedWin();
+        mirror.Listed += OnWinListed;
+        mirror.Changed += OnWinChanged;
+        RefreshWin();
+    }
+
+    Peer WinPeer()
+    {
+        var it = cmbWin.SelectedItem as PeerItem;
+        if (it == null) { svc.Say("Nenhuma máquina conectada para ver."); return null; }
+        return it.P;
+    }
+
+    void OnWinListed(int peerId, List<WinInfo> list)
+    {
+        Ui_(() =>
+        {
+            var p = cmbWin.SelectedItem as PeerItem;
+            if (p == null || p.P.Id != peerId) return;
+            lstWin.Items.Clear();
+            foreach (var w in list) lstWin.Items.Add(new WinItem { W = w });
+            if (list.Count == 0) svc.Say(p.P.Name + " não tem janelas para espelhar.");
+        });
+    }
+
+    void OnWinChanged() { Ui_(RefreshWin); }
+
+    void OpenSelectedWin()
+    {
+        var p = WinPeer(); var it = lstWin.SelectedItem as WinItem;
+        if (p == null) return;
+        if (it == null) { svc.Say("Escolha uma janela da lista."); return; }
+        if (it.W.Minimized) { svc.Say("Essa janela está minimizada em " + p.Name + "; restaure-a lá para espelhar."); return; }
+        int stream = mirror.Start(p.Id, it.W);
+        if (stream < 0) return;
+        var w = new MirrorWindow(mirror, p.Id, p.Name, stream, it.W.Title, chkTop.Checked);
+        w.Show();
+    }
+
+    void RefreshWin()
+    {
+        syncing = true; chkAllowWin.Checked = mirror.Allow; syncing = false;
+        var act = mirror.ActiveOut();
+        lblWinInfo.Text = act.Length > 0 ? "Sendo espelhado agora: " + string.Join("; ", act) : (mirror.Allow ? "Ligado. Nenhuma janela sendo espelhada agora." : "Desligado.");
+        lblWinInfo.ForeColor = act.Length > 0 ? Theme.Warn : Theme.Muted;
+        bool has = cmbWin.Items.Count > 0;
+        cmbWin.Enabled = btnWinList.Enabled = btnWinOpen.Enabled = has;
+    }
+
+    void LayoutWin(int p, int w)
+    {
+        int y = 0;
+        lblWinAllowT.Location = new Point(p, y); y += Ui.S(22);
+        chkAllowWin.SetBounds(p, y, w, Ui.S(28)); y += Ui.S(30);
+        lblWinInfo.SetBounds(p, y, w, Ui.S(34)); y += Ui.S(40);
+        lblWinViewT.Location = new Point(p, y); y += Ui.S(22);
+        btnWinList.SetBounds(p + w - Ui.S(120), y, Ui.S(120), Ui.S(32));
+        cmbWin.SetBounds(p, y, w - Ui.S(130), Ui.S(32)); y += Ui.S(40);
+        lstWin.SetBounds(p, y, w, Ui.S(112)); y += Ui.S(118);
+        btnWinOpen.SetBounds(p + w - Ui.S(200), y, Ui.S(200), Ui.S(36));
+        chkTop.SetBounds(p, y + Ui.S(4), w - Ui.S(210), Ui.S(28)); y += Ui.S(40);
+        lblWinNote.SetBounds(p, y, w, Ui.S(40));
     }
 
     // ---------------------------------------------------------------- aba Áudio
@@ -279,11 +408,13 @@ sealed class ShareForm : Form
         int p = Ui.S(24), w = ClientSize.Width - 2 * p, y = Ui.S(20);
         lblTitle.SetBounds(p, y, w, Ui.S(34));
         tabFiles.SetBounds(p, Ui.S(64), Ui.S(170), Ui.S(36));
-        tabAudio.SetBounds(p + Ui.S(178), Ui.S(64), Ui.S(110), Ui.S(36));
+        tabAudio.SetBounds(p + Ui.S(178), Ui.S(64), Ui.S(100), Ui.S(36));
+        tabWin.SetBounds(p + Ui.S(286), Ui.S(64), Ui.S(110), Ui.S(36));
         int top = Ui.S(112), panelH = Ui.S(372);
         pnlFiles.SetBounds(0, top, ClientSize.Width, panelH);
         pnlAudio.SetBounds(0, top, ClientSize.Width, panelH);
-        LayoutAudio(p, w);
+        pnlWin.SetBounds(0, top, ClientSize.Width, panelH);
+        LayoutAudio(p, w); LayoutWin(p, w);
         y = 0;
         chk.SetBounds(p, y, w, Ui.S(28)); y += Ui.S(32);
         lblSub.SetBounds(p, y, w, Ui.S(54)); y += Ui.S(64);
@@ -306,7 +437,7 @@ sealed class ShareForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Stop(); timer.Dispose(); svc.Info -= onInfo; svc.Progress -= onProg; audio.Changed -= OnAudioChanged; }
+        if (disposing) { timer.Stop(); timer.Dispose(); svc.Info -= onInfo; svc.Progress -= onProg; audio.Changed -= OnAudioChanged; mirror.Listed -= OnWinListed; mirror.Changed -= OnWinChanged; }
         base.Dispose(disposing);
     }
 }

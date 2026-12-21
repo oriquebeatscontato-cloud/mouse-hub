@@ -57,3 +57,12 @@ Distribuição: pasta `dist/MouseHub` + `dist/LEIAME.txt`.
 - NAudio.Core/Wasapi vão embutidos (gzip) no exe e carregados por `AssemblyResolve` (`Program.cs`), mantendo um arquivo só (~300 KB).
 - Quem envia continua tocando nas próprias caixas; para ouvir só na saída principal, abaixar o volume dele.
 - Testes: `MOUSEHUB_AUDIO_TONE=1` (tom em vez de captura) e comandos `asend|asink|astop` no `MOUSEHUB_SHARE_SCRIPT`.
+
+## Espelhar janelas (opcional)
+
+Aba **Janelas** em "Compartilhar". Não vira segundo monitor: mostra, numa janela flutuante (arrastável, redimensionável, por cima de tudo, com modo sem borda), uma **única janela** de outro computador. Só visualização.
+
+- Desligado por padrão em cada máquina; quem mostra precisa ligar "Permitir que outros vejam janelas deste computador" (aparece aviso e o texto "Sendo espelhado agora").
+- Quem vê escolhe a máquina, clica "Ver janelas", seleciona e abre. A captura usa `PrintWindow`, então funciona mesmo com a janela coberta; minimizada pausa.
+- Quadros JPEG (até 1600 px, ~10 fps), só enviados quando a imagem muda; descartados se a rede atrasar.
+- A conexão não é criptografada (só rede local). Em notebook corporativo, captura de tela pode ser vista como acesso remoto pela política da empresa.

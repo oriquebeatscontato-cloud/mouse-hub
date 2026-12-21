@@ -60,7 +60,14 @@ static class FrameType
     public const byte Audio = 16;
     public const byte AudioCtl = 17;
     public const int AudioDst = 253;
-    public static bool IsShare(byte t) { return t >= Clip && t <= AudioCtl; }
+    // Espelhamento de janela (opcional, só visualização). Quem quer ver (visualizador) pede a lista de janelas, escolhe uma e a
+    // origem manda quadros JPEG. Video: [fluxo:2][quadro:4][indice:1][total:1][dados]; total 0 = aviso de estado (texto).
+    public const byte WinReq = 18;      // pede a lista de janelas
+    public const byte WinList = 19;     // "handle|minimizada|programa|título" por linha
+    public const byte MirrorStart = 20; // "fluxo|handle|larguraMax|fps"
+    public const byte MirrorStop = 21;  // "v|fluxo" (visualizador encerra) ou "s|fluxo" (origem encerrou)
+    public const byte Video = 22;
+    public static bool IsShare(byte t) { return t >= Clip && t <= Video; }
 }
 
 /// <summary>Quadro TCP: [tamanho:2 LE][tipo:1][carga]. O tamanho conta o tipo + carga.</summary>
