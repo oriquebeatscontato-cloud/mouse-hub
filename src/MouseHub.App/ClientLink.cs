@@ -76,7 +76,7 @@ sealed class ClientLink
 
     void Run(string code, string name, string ip)
     {
-        bool everConnected = false; int rounds = 0; IPEndPoint lastEp = null; bool useLast = true; string otherMsg = "";
+        bool everConnected = false; int rounds = 0; IPEndPoint lastEp = null; IPAddress lastVia = null, via = null; bool useLast = true; string otherMsg = "";
         while (!stop)
         {
             IPEndPoint ep = null;
@@ -94,11 +94,11 @@ sealed class ClientLink
                     ? "Ainda procurando na rede " + NetUtil.NetworksText() + ". Confira se o principal está na mesma rede (e se o código está certo), ou use “Avançado” e informe o IP do principal."
                     : "Procurando a sessão " + code + " na rede…";
                 Set(everConnected ? LinkState.Reconnecting : LinkState.Searching, msg);
-                if (lastEp != null && useLast) { ep = lastEp; Log.W("tentando o endereço anterior " + ep); }   // rápido e não depende de broadcast
+                if (lastEp != null && useLast) { ep = lastEp; via = lastVia; Log.W("tentando o endereço anterior " + ep); }   // rápido e não depende de broadcast
                 else
                 {
                     IPAddress hint; IPAddress.TryParse(HintIp ?? "", out hint);
-                    ep = NetUtil.Discover(code, 3000, () => stop, hint);
+                    ep = NetUtil.Discover(code, 3000, () => stop, hint, out via);
                     if (ep == null)
                     {
                         useLast = true;
@@ -120,8 +120,8 @@ sealed class ClientLink
             Set(LinkState.Connecting, "Achei o principal em " + ep.Address + ". Conectando…");
             lastFail = "";
             bool fatal;
-            bool ok = Session(ep, code, name, out fatal);
-            if (ok) { everConnected = true; lastEp = ep; useLast = true; }
+            bool ok = Session(ep, via, code, name, out fatal);
+            if (ok) { everConnected = true; lastEp = ep; lastVia = via; useLast = true; }
             if (fatal) return;
             if (stop) return;
             Set(LinkState.Reconnecting, (everConnected ? "Conexão perdida. " : "Não consegui conectar em " + ep.Address + ":" + ep.Port + (lastFail.Length > 0 ? " (" + lastFail + ")" : "") + ". ") + "Tentando de novo…");
@@ -135,26 +135,25 @@ sealed class ClientLink
         {
             try
             {
-                using (var t = new TcpClient())
-                {
-                    var ar = t.BeginConnect(addr, p, null, null);
-                    if (ar.AsyncWaitHandle.WaitOne(700)) { t.EndConnect(ar); return new IPEndPoint(addr, p); }
-                }
+                string how;
+                using (var t = NetUtil.ConnectRace(new IPEndPoint(addr, p), null, 700, out how))
+                    if (t != null) return new IPEndPoint(addr, p);
             }
             catch { }
         }
         return null;
     }
 
-    bool Session(IPEndPoint ep, string code, string name, out bool fatal)
+    bool Session(IPEndPoint ep, IPAddress via, string code, string name, out bool fatal)
     {
         fatal = false;
-        var t = new TcpClient();
+        TcpClient t = null;
         try
         {
-            var ar = t.BeginConnect(ep.Address, ep.Port, null, null);
-            if (!ar.AsyncWaitHandle.WaitOne(3000)) { lastFail = "sem resposta na porta; firewall do principal?"; return false; }
-            t.EndConnect(ar);
+            string how;
+            t = NetUtil.ConnectRace(ep, via, 3000, out how);
+            if (t == null) { lastFail = "sem resposta na porta; firewall do principal ou VPN?"; Log.C("conexão TCP falhou para " + ep + " (todas as interfaces)"); return false; }
+            Log.C("conexão TCP com " + ep + " pela " + how);
             t.NoDelay = true;
             NetUtil.KeepAlive(t.Client);
             tcp = t;
@@ -207,7 +206,7 @@ sealed class ClientLink
         {
             Log.C("sessão encerrada");
             lock (writeLock) stream = null;
-            try { t.Close(); } catch { }
+            try { if (t != null) t.Close(); } catch { }
             var a2 = ActiveChanged; if (a2 != null) a2(false);
             var se = SessionEnded; if (se != null) se();
         }

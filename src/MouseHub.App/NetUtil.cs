@@ -6,6 +6,8 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace MouseHub;
 
@@ -85,28 +87,60 @@ static class NetUtil
     }
 
     /// <summary>Todos os endereços das redes locais (até 1022 por rede): o broadcast pode ser filtrado pelo roteador ou sair pelo adaptador errado; o envio direto não.</summary>
-    static List<IPAddress> SweepTargets()
+    static IEnumerable<IPAddress> SweepOf(Nic n)
     {
-        var list = new List<IPAddress>();
+        if (n.Vpn) yield break;                       // não varre redes de VPN corporativa
+        var a = n.Addr.GetAddressBytes(); var m = n.Mask.GetAddressBytes();
+        uint ip = (uint)(a[0] << 24 | a[1] << 16 | a[2] << 8 | a[3]), mask = (uint)(m[0] << 24 | m[1] << 16 | m[2] << 8 | m[3]);
+        uint net = ip & mask, bc = net | ~mask;
+        if (bc - net < 2 || bc - net > 1022) yield break;
+        for (uint x = net + 1; x < bc; x++)
+            if (x != ip) yield return new IPAddress(new[] { (byte)(x >> 24), (byte)(x >> 16), (byte)(x >> 8), (byte)x });
+    }
+
+    /// <summary>Uma interface de rede IPv4 ativa. Vpn = parece adaptador de VPN/virtual (tratado por último e nunca varrido).</summary>
+    public sealed class Nic
+    {
+        public int Index; public string Name = "", Desc = ""; public IPAddress Addr, Mask; public bool Vpn;
+        public bool Contains(IPAddress x)
+        {
+            var a = Addr.GetAddressBytes(); var m = Mask.GetAddressBytes(); var b = x.GetAddressBytes();
+            for (int i = 0; i < 4; i++) if ((a[i] & m[i]) != (b[i] & m[i])) return false;
+            return true;
+        }
+        public IPAddress Broadcast
+        {
+            get { var a = Addr.GetAddressBytes(); var m = Mask.GetAddressBytes(); var r = new byte[4]; for (int i = 0; i < 4; i++) r[i] = (byte)(a[i] | ~m[i]); return new IPAddress(r); }
+        }
+    }
+
+    static readonly Regex VpnRx = new Regex("vpn|tap-|tap windows|wintun|anyconnect|forti|check ?point|svpn|wan miniport|virtual|vmware|vbox|hyper-v|vethernet|wsl|zerotier|tailscale|cisco|palo ?alto|globalprotect|juniper|pulse|wireguard|nord|bluetooth", RegexOptions.IgnoreCase);
+
+    public static List<Nic> Nics()
+    {
+        var l = new List<Nic>();
         try
         {
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback || ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
-                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
-                {
-                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask == null) continue;
-                    var a = ua.Address.GetAddressBytes(); var m = ua.IPv4Mask.GetAddressBytes();
-                    uint ip = (uint)(a[0] << 24 | a[1] << 16 | a[2] << 8 | a[3]), mask = (uint)(m[0] << 24 | m[1] << 16 | m[2] << 8 | m[3]);
-                    uint net = ip & mask, bc = net | ~mask;
-                    if (bc - net < 2 || bc - net > 1022) continue;
-                    for (uint x = net + 1; x < bc && list.Count < 2048; x++)
-                        if (x != ip) list.Add(new IPAddress(new[] { (byte)(x >> 24), (byte)(x >> 16), (byte)(x >> 8), (byte)x }));
-                }
+                var props = ni.GetIPProperties();
+                IPv4InterfaceProperties v4 = null; try { v4 = props.GetIPv4Properties(); } catch { }
+                if (v4 == null) continue;
+                foreach (var ua in props.UnicastAddresses)
+                    if (ua.Address.AddressFamily == AddressFamily.InterNetwork && ua.IPv4Mask != null && !ua.Address.ToString().StartsWith("169.254."))
+                        l.Add(new Nic { Index = v4.Index, Name = ni.Name, Desc = ni.Description, Addr = ua.Address, Mask = ua.IPv4Mask, Vpn = ni.NetworkInterfaceType == NetworkInterfaceType.Ppp || VpnRx.IsMatch(ni.Name + " " + ni.Description) });
             }
         }
         catch { }
-        return list.Distinct().ToList();
+        return l.OrderBy(x => x.Vpn).ToList();
+    }
+
+    /// <summary>Força o socket a sair por esta interface (ignora a rota padrão, que com VPN pode apontar para o túnel).</summary>
+    static void Pin(Socket s, Nic n)
+    {
+        try { s.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)31, IPAddress.HostToNetworkOrder(n.Index)); } catch { }   // IP_UNICAST_IF
+        s.Bind(new IPEndPoint(n.Addr, 0));
     }
 
     public static string NetworksText()
@@ -117,42 +151,60 @@ static class NetUtil
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback || ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
-                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
-                    if (ua.Address.AddressFamily == AddressFamily.InterNetwork) l.Add(ua.Address + " (" + ni.Name + ")");
             }
         }
         catch { }
+        foreach (var n in Nics()) l.Add(n.Addr + " (" + n.Name + (n.Vpn ? ", VPN" : "") + ")");
         return l.Count == 0 ? "nenhuma rede ativa" : string.Join(", ", l);
     }
 
-    /// <summary>Procura na rede local o host que tem este código de sessão.</summary>
-    public static IPEndPoint Discover(string code, int timeoutMs, Func<bool> cancelled, IPAddress hint = null)
+    static Socket NewUdp(Nic n)
     {
-        var req = Encoding.UTF8.GetBytes("MH2?" + code.ToUpperInvariant());
-        var targets = BroadcastTargets().ToList();
-        if (hint != null) targets.Insert(0, hint);
-        targets = targets.Distinct().ToList();
-        var sweep = SweepTargets();
-        int round = 0;
-        OtherHost = "";
-        var end = Environment.TickCount + timeoutMs;
-        using (var udp = new UdpClient())
+        try
         {
-            udp.EnableBroadcast = true;
-            udp.Client.ReceiveTimeout = 400;
-            try { udp.Client.IOControl(-1744830452, new byte[] { 0, 0, 0, 0 }, null); } catch { }
+            var u = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            u.EnableBroadcast = true;
+            try { u.IOControl(-1744830452, new byte[] { 0, 0, 0, 0 }, null); } catch { }
+            if (n != null) Pin(u, n); else u.Bind(new IPEndPoint(IPAddress.Any, 0));
+            return u;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Procura o host com este código, mandando o pedido por CADA interface (com VPN o caminho padrão pode ser o errado). via = endereço local da interface que recebeu a resposta (null = rota padrão).</summary>
+    public static IPEndPoint Discover(string code, int timeoutMs, Func<bool> cancelled, IPAddress hint, out IPAddress via)
+    {
+        via = null; OtherHost = "";
+        var req = Encoding.UTF8.GetBytes("MH2?" + code.ToUpperInvariant());
+        var nics = Nics();
+        var socks = new List<KeyValuePair<Socket, Nic>>();
+        var def = NewUdp(null); if (def != null) socks.Add(new KeyValuePair<Socket, Nic>(def, null));
+        foreach (var n in nics) { var u = NewUdp(n); if (u != null) socks.Add(new KeyValuePair<Socket, Nic>(u, n)); }
+        var defTargets = BroadcastTargets().ToList();
+        if (hint != null) defTargets.Insert(0, hint);
+        defTargets = defTargets.Distinct().ToList();
+        var buf = new byte[512];
+        int round = 0; var end = Environment.TickCount + timeoutMs;
+        try
+        {
             while (Environment.TickCount - end < 0 && !cancelled())
             {
-                foreach (var t in targets)
-                    try { udp.Send(req, req.Length, new IPEndPoint(t, UdpPort)); } catch { }
-                if (round++ % 2 == 0)
-                    foreach (var t in sweep)
-                        try { udp.Send(req, req.Length, new IPEndPoint(t, UdpPort)); } catch { }
-                try
+                bool sweepNow = round++ % 2 == 0;
+                foreach (var kv in socks)
                 {
-                    var ep = new IPEndPoint(IPAddress.Any, 0);
-                    var data = udp.Receive(ref ep);
-                    var s = Encoding.UTF8.GetString(data);
+                    var targets = kv.Value == null ? defTargets : new List<IPAddress> { IPAddress.Broadcast, kv.Value.Broadcast };
+                    if (kv.Value != null && hint != null) targets.Add(hint);
+                    foreach (var t in targets) try { kv.Key.SendTo(req, new IPEndPoint(t, UdpPort)); } catch { }
+                    if (sweepNow && kv.Value != null)
+                        foreach (var t in SweepOf(kv.Value)) try { kv.Key.SendTo(req, new IPEndPoint(t, UdpPort)); } catch { }
+                }
+                var ready = socks.Select(k => k.Key).ToList();
+                try { Socket.Select(ready, null, null, 400000); } catch { Thread.Sleep(200); continue; }
+                foreach (var r in ready)
+                {
+                    EndPoint from = new IPEndPoint(IPAddress.Any, 0); int len;
+                    try { len = r.ReceiveFrom(buf, ref from); } catch (SocketException) { continue; }
+                    var ep = (IPEndPoint)from; var s = Encoding.UTF8.GetString(buf, 0, len);
                     if (s.StartsWith("MH2~"))
                     {
                         var parts = s.Substring(4).Split('|');
@@ -161,12 +213,56 @@ static class NetUtil
                     else if (s.StartsWith("MH2!"))
                     {
                         int port;
-                        if (int.TryParse(s.Substring(4).Split('|')[0], out port)) return new IPEndPoint(ep.Address, port);
+                        if (int.TryParse(s.Substring(4).Split('|')[0], out port))
+                        {
+                            var nic = socks.First(k => k.Key == r).Value;
+                            via = nic == null ? null : nic.Addr;
+                            Log.C("host respondeu em " + ep.Address + ":" + port + " pela " + (nic == null ? "rota padrão" : nic.Name + " " + nic.Addr));
+                            return new IPEndPoint(ep.Address, port);
+                        }
                     }
                 }
-                catch (SocketException) { }
             }
         }
+        finally { foreach (var kv in socks) try { kv.Key.Close(); } catch { } }
         return null;
+    }
+
+    /// <summary>Conecta ao host tentando ao mesmo tempo a rota padrão e as interfaces físicas da mesma rede; vence a primeira que conectar.</summary>
+    public static TcpClient ConnectRace(IPEndPoint ep, IPAddress via, int timeoutMs, out string how)
+    {
+        var attempts = new List<Nic> { null };
+        if (!IPAddress.IsLoopback(ep.Address))
+        {
+            var nics = Nics();
+            if (via != null) { var v = nics.FirstOrDefault(n => n.Addr.Equals(via)); if (v != null) attempts.Add(v); }
+            foreach (var n in nics) if (!n.Vpn && n.Contains(ep.Address) && !attempts.Contains(n)) attempts.Add(n);
+        }
+        var lk = new object(); TcpClient winner = null; string winHow = ""; bool finished = false; int pending = attempts.Count;
+        var done = new ManualResetEvent(false);
+        foreach (var a in attempts)
+        {
+            var nic = a;
+            new Thread(() =>
+            {
+                Socket s = null; bool ok = false;
+                try
+                {
+                    s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                    if (nic != null) Pin(s, nic);
+                    var ar = s.BeginConnect(ep, null, null);
+                    if (ar.AsyncWaitHandle.WaitOne(timeoutMs)) { s.EndConnect(ar); ok = true; }
+                }
+                catch { }
+                lock (lk)
+                {
+                    if (ok && winner == null && !finished) { winner = new TcpClient(AddressFamily.InterNetwork); winner.Client = s; winHow = nic == null ? "rota padrão" : nic.Name + " " + nic.Addr; s = null; done.Set(); }
+                    if (--pending == 0) done.Set();
+                }
+                if (s != null) try { s.Close(); } catch { }
+            }) { IsBackground = true, Name = "connect" }.Start();
+        }
+        done.WaitOne(timeoutMs + 700);
+        lock (lk) { finished = true; how = winHow; return winner; }
     }
 }

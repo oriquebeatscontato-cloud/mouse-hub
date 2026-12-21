@@ -294,7 +294,7 @@ sealed class HostServer
             t.ReceiveTimeout = 5000;
             var ns = t.GetStream();
             byte type; byte[] payload;
-            if (!Wire.Read(ns, out type, out payload) || type != FrameType.Hello) { Log.C("conexão sem Hello de " + t.Client.RemoteEndPoint); t.Close(); return; }
+            if (!Wire.Read(ns, out type, out payload) || type != FrameType.Hello) { Log.C("conexão descartada (sonda ou tentativa paralela, sem Hello) de " + t.Client.RemoteEndPoint); t.Close(); return; }
             var p = Encoding.UTF8.GetString(payload).Split('|');
             if (p.Length < 5 || p[0] != "MH2") { Log.C("recusado: versão incompatível de " + t.Client.RemoteEndPoint); Reject(ns, t, "Versão incompatível do Mouse Hub."); return; }
             if (!string.Equals(p[1], Code, StringComparison.OrdinalIgnoreCase))
