@@ -83,20 +83,69 @@ static class NetUtil
         }
     }
 
+    /// <summary>Todos os endereços das redes locais (até 1022 por rede): o broadcast pode ser filtrado pelo roteador ou sair pelo adaptador errado; o envio direto não.</summary>
+    static List<IPAddress> SweepTargets()
+    {
+        var list = new List<IPAddress>();
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback || ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask == null) continue;
+                    var a = ua.Address.GetAddressBytes(); var m = ua.IPv4Mask.GetAddressBytes();
+                    uint ip = (uint)(a[0] << 24 | a[1] << 16 | a[2] << 8 | a[3]), mask = (uint)(m[0] << 24 | m[1] << 16 | m[2] << 8 | m[3]);
+                    uint net = ip & mask, bc = net | ~mask;
+                    if (bc - net < 2 || bc - net > 1022) continue;
+                    for (uint x = net + 1; x < bc && list.Count < 2048; x++)
+                        if (x != ip) list.Add(new IPAddress(new[] { (byte)(x >> 24), (byte)(x >> 16), (byte)(x >> 8), (byte)x }));
+                }
+            }
+        }
+        catch { }
+        return list.Distinct().ToList();
+    }
+
+    public static string NetworksText()
+    {
+        var l = new List<string>();
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback || ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                    if (ua.Address.AddressFamily == AddressFamily.InterNetwork) l.Add(ua.Address + " (" + ni.Name + ")");
+            }
+        }
+        catch { }
+        return l.Count == 0 ? "nenhuma rede ativa" : string.Join(", ", l);
+    }
+
     /// <summary>Procura na rede local o host que tem este código de sessão.</summary>
-    public static IPEndPoint Discover(string code, int timeoutMs, Func<bool> cancelled)
+    public static IPEndPoint Discover(string code, int timeoutMs, Func<bool> cancelled, IPAddress hint = null)
     {
         var req = Encoding.UTF8.GetBytes("MH2?" + code.ToUpperInvariant());
-        var targets = BroadcastTargets().Distinct().ToList();
+        var targets = BroadcastTargets().ToList();
+        if (hint != null) targets.Insert(0, hint);
+        targets = targets.Distinct().ToList();
+        var sweep = SweepTargets();
+        int round = 0;
         var end = Environment.TickCount + timeoutMs;
         using (var udp = new UdpClient())
         {
             udp.EnableBroadcast = true;
             udp.Client.ReceiveTimeout = 400;
+            try { udp.Client.IOControl(-1744830452, new byte[] { 0, 0, 0, 0 }, null); } catch { }
             while (Environment.TickCount - end < 0 && !cancelled())
             {
                 foreach (var t in targets)
                     try { udp.Send(req, req.Length, new IPEndPoint(t, UdpPort)); } catch { }
+                if (round++ % 2 == 0)
+                    foreach (var t in sweep)
+                        try { udp.Send(req, req.Length, new IPEndPoint(t, UdpPort)); } catch { }
                 try
                 {
                     var ep = new IPEndPoint(IPAddress.Any, 0);

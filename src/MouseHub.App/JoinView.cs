@@ -93,7 +93,7 @@ sealed class JoinView : Control
         cfg.MachineName = name; cfg.Save();
         Err("", false);
         busy = true; btnConnect.Text = "Cancelar"; btnConnect.Kind = BtnKind.Secondary; btnConnect.Invalidate();
-        link = new ClientLink();
+        link = new ClientLink { HintIp = cfg.LastHost };
         link.StateChanged += (st, msg) => Ui_(() => OnState(st, msg));
         link.LayoutReceived += t => Ui_(() => OnLayout_(t));
         link.ActiveChanged += a => Ui_(() => OnActive(a));
@@ -159,11 +159,13 @@ sealed class JoinView : Control
                 if (connected) pillActive.Set("Reconectando…", Theme.Warn);
                 break;
             case LinkState.Reconnecting:
+                if (!connected) Err(msg, false);
                 main.SetStatus("Reconectando…", Theme.Warn);
                 if (connected) pillActive.Set("Reconectando…", Theme.Warn);
                 break;
             case LinkState.Connected:
                 connected = true; busy = false; main.SessionActive = true;
+                if (link.HostIp.Length > 0 && cfg.LastHost != link.HostIp) { cfg.LastHost = link.HostIp; cfg.Save(); }
                 main.SetStatus("Conectado", Theme.Ok);
                 lblMe.Text = link.MyName;
                 lblHost.Text = "Conectada a " + link.HostName + " (número " + link.Id + ").";

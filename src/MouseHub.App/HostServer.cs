@@ -169,6 +169,7 @@ sealed class HostServer
         }
         if (listener == null) throw new InvalidOperationException("Nenhuma porta livre entre 47901 e 47910.");
         running = true;
+        Log.C("host iniciado: código " + Code + ", porta " + Port + ", redes: " + NetUtil.NetworksText());
         new Thread(AcceptLoop) { IsBackground = true, Name = "accept" }.Start();
         new Thread(DiscoveryLoop) { IsBackground = true, Name = "discovery" }.Start();
     }
@@ -197,7 +198,7 @@ sealed class HostServer
             catch (Exception ex)
             {
                 if (!running) break;                    // encerrando de propósito
-                Log.W("aceite falhou (continua): " + ex.GetType().Name + " " + ex.Message);
+                Log.C("aceite falhou (continua): " + ex.GetType().Name + " " + ex.Message);
                 Thread.Sleep(200); continue;            // erro passageiro não pode parar o aceite para sempre
             }
             new Thread(() => Handle(t)) { IsBackground = true, Name = "client" }.Start();
@@ -234,7 +235,7 @@ sealed class HostServer
             catch (Exception ex)
             {
                 if (!running) return;
-                Log.W("descoberta: " + ex.GetType().Name + " " + ex.Message + " (continua)");
+                Log.C("descoberta: " + ex.GetType().Name + " " + ex.Message + " (continua)");
                 if (!(ex is SocketException) || ((SocketException)ex).SocketErrorCode != SocketError.ConnectionReset)
                 {
                     try { if (udp != null) udp.Close(); } catch { }
@@ -282,7 +283,7 @@ sealed class HostServer
             // mantendo o nome e o lugar no mapa em vez de virar "nome 2".
             ClientConn ghost; var wanted = CleanName(p[2]);
             lock (gate) ghost = clients.FirstOrDefault(x => string.Equals(x.Name, wanted, StringComparison.OrdinalIgnoreCase) && x.Address == c.Address && (DateTime.UtcNow - x.Created).TotalSeconds > 5);   // recém-chegada não é fantasma (evita briga entre duas cópias)
-            if (ghost != null) { Log.W("substituindo conexão antiga de " + ghost.Name); ghost.Close(); }
+            if (ghost != null) { Log.C("substituindo conexão antiga de " + ghost.Name); ghost.Close(); }
             lock (gate)
             {
                 var baseName = CleanName(p[2]); var name = baseName; int n = 2;
@@ -300,7 +301,7 @@ sealed class HostServer
             t.ReceiveTimeout = 0;
             c.StartSender();
             c.Closed += x => { lock (gate) clients.Remove(x); var hl = Left; if (hl != null) hl(x); if (SinkId == x.Id) SetSink(-1); var h2 = RosterChanged; if (h2 != null) h2(); };
-            Log.W("cliente entrou: " + c.Name + " id=" + c.Id + " " + c.Address);
+            Log.C("cliente entrou: " + c.Name + " id=" + c.Id + " " + c.Address);
             if (SinkId >= 0) SendSinkTo(c);
             var hj = Joined; if (hj != null) hj(c);
             var hr = RosterChanged; if (hr != null) hr();
@@ -316,10 +317,10 @@ sealed class HostServer
                 }
             }
         }
-        catch (Exception ex) { Log.W("cliente erro: " + ex.GetType().Name + " " + ex.Message); }
+        catch (Exception ex) { Log.C("cliente erro: " + ex.GetType().Name + " " + ex.Message); }
         finally
         {
-            if (c != null) Log.W("cliente saiu: " + c.Name);
+            if (c != null) Log.C("cliente saiu: " + c.Name);
             if (c != null) c.Close(); else { try { t.Close(); } catch { } }
         }
     }

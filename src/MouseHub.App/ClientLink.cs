@@ -29,6 +29,8 @@ sealed class ClientLink
         catch { return false; }
     }
 
+    public string HintIp = "";          // último principal que funcionou (tentado primeiro)
+    public string HostIp = "";          // principal ao qual estamos conectados agora
     public string HostName = "";
     public string MyName = "";
     public int Id;
@@ -39,7 +41,9 @@ sealed class ClientLink
     System.Net.Sockets.NetworkStream stream;
     readonly object writeLock = new object();
 
-    void Set(LinkState s, string msg = "") { Log.W("estado " + s + " " + msg); var h = StateChanged; if (h != null) h(s, msg); }
+    string lastFail = "";
+
+    void Set(LinkState s, string msg = "") { Log.C("estado " + s + " " + msg); var h = StateChanged; if (h != null) h(s, msg); }
 
     public void Start(string code, string name, string ip)
     {
@@ -87,26 +91,28 @@ sealed class ClientLink
             {
                 rounds++;
                 var msg = rounds >= 3 && !everConnected
-                    ? "Ainda procurando… Confira se os dois estão na mesma rede e o firewall do principal está liberado, ou use “Avançado” e informe o IP."
+                    ? "Ainda procurando na rede " + NetUtil.NetworksText() + ". Confira se o principal está na mesma rede (e se o código está certo), ou use “Avançado” e informe o IP do principal."
                     : "Procurando a sessão " + code + " na rede…";
                 Set(everConnected ? LinkState.Reconnecting : LinkState.Searching, msg);
                 if (lastEp != null && useLast) { ep = lastEp; Log.W("tentando o endereço anterior " + ep); }   // rápido e não depende de broadcast
                 else
                 {
-                    ep = NetUtil.Discover(code, 3000, () => stop);
+                    IPAddress hint; IPAddress.TryParse(HintIp ?? "", out hint);
+                    ep = NetUtil.Discover(code, 3000, () => stop, hint);
                     if (ep == null) { useLast = true; continue; }
                 }
                 useLast = !useLast;                                    // se falhar, a próxima volta usa a descoberta
             }
             if (stop) return;
 
-            Set(LinkState.Connecting, "Conectando…");
+            Set(LinkState.Connecting, "Achei o principal em " + ep.Address + ". Conectando…");
+            lastFail = "";
             bool fatal;
             bool ok = Session(ep, code, name, out fatal);
             if (ok) { everConnected = true; lastEp = ep; useLast = true; }
             if (fatal) return;
             if (stop) return;
-            Set(LinkState.Reconnecting, "Conexão perdida. Tentando de novo…");
+            Set(LinkState.Reconnecting, (everConnected ? "Conexão perdida. " : "Não consegui conectar em " + ep.Address + ":" + ep.Port + (lastFail.Length > 0 ? " (" + lastFail + ")" : "") + ". ") + "Tentando de novo…");
             Thread.Sleep(1500);
         }
     }
@@ -135,7 +141,7 @@ sealed class ClientLink
         try
         {
             var ar = t.BeginConnect(ep.Address, ep.Port, null, null);
-            if (!ar.AsyncWaitHandle.WaitOne(3000)) return false;
+            if (!ar.AsyncWaitHandle.WaitOne(3000)) { lastFail = "sem resposta na porta; firewall do principal?"; return false; }
             t.EndConnect(ar);
             t.NoDelay = true;
             NetUtil.KeepAlive(t.Client);
@@ -146,12 +152,12 @@ sealed class ClientLink
 
             t.ReceiveTimeout = 5000;
             byte type; byte[] payload;
-            if (!Wire.Read(ns, out type, out payload)) return false;
+            if (!Wire.Read(ns, out type, out payload)) { lastFail = "o principal não respondeu"; return false; }
             if (type == FrameType.Error) { fatal = true; Set(LinkState.Failed, Encoding.UTF8.GetString(payload)); return false; }
             if (type != FrameType.Welcome) return false;
             var w = Encoding.UTF8.GetString(payload).Split('|');
             int id; int.TryParse(w[0], out id);
-            Id = id; HostName = w.Length > 1 ? w[1] : "";
+            Id = id; HostName = w.Length > 1 ? w[1] : ""; HostIp = ep.Address.ToString();
             if (w.Length > 2) MyName = w[2];
             t.ReceiveTimeout = 0;
             Set(LinkState.Connected, "Conectado a " + HostName);
@@ -184,10 +190,10 @@ sealed class ClientLink
             }
             return true;
         }
-        catch (Exception ex) { Log.W("sessão caiu: " + ex.GetType().Name + " " + ex.Message); return false; }
+        catch (Exception ex) { lastFail = ex.GetType().Name; Log.C("sessão caiu: " + ex.GetType().Name + " " + ex.Message); return false; }
         finally
         {
-            Log.W("sessão encerrada");
+            Log.C("sessão encerrada");
             lock (writeLock) stream = null;
             try { t.Close(); } catch { }
             var a2 = ActiveChanged; if (a2 != null) a2(false);
