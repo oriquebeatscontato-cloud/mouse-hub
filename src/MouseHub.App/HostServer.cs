@@ -58,7 +58,28 @@ sealed class HostServer
     public event Action RosterChanged;
     public event Action<ClientConn> Joined;
     public event Action<ClientConn> Left;
-    public event Action<byte, int, byte[]> ShareFrame;   // (tipo, id de origem, corpo) dirigido ao próprio host
+    public event Action<byte, int, byte[]> ShareFrame;
+    public event Action<int, string> SinkChanged;       // saída principal de áudio mudou (id, nome; id -1 = nenhuma; 0 = o próprio host)
+    public int SinkId = -1;
+    public string SinkName = "";
+
+    /// <summary>Define quem toca o áudio das outras máquinas (0 = host, -1 = ninguém) e avisa todo mundo.</summary>
+    public void SetSink(int id)
+    {
+        var c = id > 0 ? Get(id) : null;
+        if (id > 0 && c == null) id = -1;
+        SinkId = id; SinkName = id == 0 ? HostName : (c != null ? c.Name : "");
+        foreach (var x in Snapshot()) SendSinkTo(x);
+        var h = SinkChanged; if (h != null) h(SinkId, SinkName);
+    }
+
+    void SendSinkTo(ClientConn c)
+    {
+        var msg = Encoding.UTF8.GetBytes("sink|" + SinkId + "|" + SinkName);
+        var body = new byte[2 + msg.Length]; body[0] = (byte)c.Id; body[1] = (byte)ShareService.SystemSrc;
+        Buffer.BlockCopy(msg, 0, body, 2, msg.Length);
+        c.Send(Wire.Build(FrameType.AudioCtl, body));
+    }   // (tipo, id de origem, corpo) dirigido ao próprio host
 
     /// <summary>Envia um quadro de compartilhamento do host para um cliente.</summary>
     public bool SendShare(int dst, byte type, byte[] rest)
@@ -83,6 +104,29 @@ sealed class HostServer
     void Route(ClientConn from, byte type, byte[] payload)
     {
         int dst = payload[0]; payload[1] = (byte)from.Id;     // a origem é sempre carimbada aqui
+        if (type == FrameType.AudioCtl && dst == 0)
+        {
+            var ctl = Encoding.UTF8.GetString(payload, 2, payload.Length - 2);
+            if (ctl == "sink|on") SetSink(from.Id);
+            else if (ctl == "sink|off" && SinkId == from.Id) SetSink(-1);
+            return;
+        }
+        if (type == FrameType.Audio && dst == FrameType.AudioDst)
+        {
+            int sid = SinkId;
+            if (sid == 0)
+            {
+                var pcm = new byte[payload.Length - 2]; Buffer.BlockCopy(payload, 2, pcm, 0, pcm.Length);
+                var ha = ShareFrame; if (ha != null) ha(type, from.Id, pcm);
+            }
+            else if (sid > 0 && sid != from.Id)
+            {
+                var st = Get(sid);
+                payload[0] = (byte)sid;
+                if (st != null && st.Alive && st.Pending <= 40) st.Send(Wire.Build(type, payload));   // atrasado demais? descarta, sem travar quem envia
+            }
+            return;
+        }
         if (dst == 0)
         {
             var rest = new byte[payload.Length - 2];
@@ -219,9 +263,10 @@ sealed class HostServer
             }
             t.ReceiveTimeout = 0;
             c.StartSender();
-            c.Closed += x => { lock (gate) clients.Remove(x); var hl = Left; if (hl != null) hl(x); var h2 = RosterChanged; if (h2 != null) h2(); };
+            c.Closed += x => { lock (gate) clients.Remove(x); var hl = Left; if (hl != null) hl(x); if (SinkId == x.Id) SetSink(-1); var h2 = RosterChanged; if (h2 != null) h2(); };
             c.Send(Wire.BuildText(FrameType.Welcome, c.Id + "|" + HostName + "|" + c.Name));
             Log.W("cliente entrou: " + c.Name + " id=" + c.Id + " " + c.Address);
+            if (SinkId >= 0) SendSinkTo(c);
             var hj = Joined; if (hj != null) hj(c);
             var hr = RosterChanged; if (hr != null) hr();
 

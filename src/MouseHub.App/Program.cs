@@ -23,6 +23,18 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        // NAudio vai embutido (compactado) no exe, para continuar sendo um arquivo só.
+        AppDomain.CurrentDomain.AssemblyResolve += (o, e) =>
+        {
+            var n = new System.Reflection.AssemblyName(e.Name).Name;
+            if (n != "NAudio.Core" && n != "NAudio.Wasapi") return null;
+            using (var rs = typeof(Program).Assembly.GetManifestResourceStream(n + ".dll.gz"))
+            {
+                if (rs == null) return null;
+                using (var gz = new System.IO.Compression.GZipStream(rs, System.IO.Compression.CompressionMode.Decompress))
+                using (var ms = new System.IO.MemoryStream()) { gz.CopyTo(ms); return System.Reflection.Assembly.Load(ms.ToArray()); }
+            }
+        };
         NoHooks = args.Contains("--no-hooks");
         DryRun = args.Contains("--dry-run");
         Log.On = args.Contains("--debug");

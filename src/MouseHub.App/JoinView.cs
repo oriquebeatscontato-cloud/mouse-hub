@@ -12,6 +12,7 @@ sealed class JoinView : Control
     readonly Config cfg;
     ClientLink link;
     ShareService svc;
+    AudioService audio;
     volatile List<Peer> peers = new List<Peer>();
     bool connected, busy, advanced, active;
 
@@ -27,7 +28,7 @@ sealed class JoinView : Control
     readonly Pill pillActive = new Pill();
     readonly MapView map = new MapView { Editable = false };
     readonly UiButton btnDisc = new UiButton { Text = "Desconectar", Kind = BtnKind.Danger };
-    readonly UiButton btnShare = new UiButton { Text = "Compartilhar texto e arquivos", Kind = BtnKind.Secondary };
+    readonly UiButton btnShare = new UiButton { Text = "Compartilhar texto, arquivos e áudio", Kind = BtnKind.Secondary };
     readonly Label lblNote = new Label();
 
     static Label Small(string t) { return new Label { Text = t, Font = Theme.F(8.5f, FontStyle.Bold), ForeColor = Theme.Muted, BackColor = Theme.Panel, AutoSize = true }; }
@@ -51,7 +52,7 @@ sealed class JoinView : Control
         pillActive.BackColor = Theme.Panel; pillActive.Set("Em espera", Theme.Muted);
         map.BackColor = Theme.Panel;
         lblNote.Font = Theme.F(9f); lblNote.ForeColor = Theme.Accent; lblNote.BackColor = Theme.Panel; lblNote.AutoSize = false;
-        btnShare.Click += (s, e) => { if (svc != null) main.ShowShare(svc, null); };
+        btnShare.Click += (s, e) => { if (svc != null) main.ShowShare(svc, audio, null); };
         cMe.Controls.AddRange(new Control[] { lblMeT, lblMe, pillActive, lblPos, lblNote, lblHost, btnShare, btnDisc });
         cMap.Controls.AddRange(new Control[] { lblMapT, map });
         cMe.Visible = cMap.Visible = false;
@@ -104,9 +105,17 @@ sealed class JoinView : Control
             Transmit = (d, t, b) => lk.SendShare(d, t, b),
             GetClipboard = main.GetClip, SetClipboard = main.SetClip, AskAccept = main.AskFile
         };
-        DevShare.Attach(sh);
-        lk.ShareFrame += (t, src, rest) => sh.Handle(t, src, rest);
-        lk.SessionEnded += () => sh.ResetAll();
+        var au = audio = new AudioService
+        {
+            MyId = () => lk.Id,
+            NameOf = id => { var pr = peers.FirstOrDefault(x => x.Id == id); return pr != null ? pr.Name : "máquina " + id; },
+            ToSink = b => lk.SendShare(FrameType.AudioDst, FrameType.Audio, b),
+            Ctl = s2 => lk.SendShare(0, FrameType.AudioCtl, System.Text.Encoding.UTF8.GetBytes(s2))
+        };
+        au.Info += sh.Say;
+        DevShare.Attach(sh, au);
+        lk.ShareFrame += (t, src, rest) => { sh.Handle(t, src, rest); au.Handle(t, src, rest); };
+        lk.SessionEnded += () => { sh.ResetAll(); au.SessionLost(); };
         sh.Info += t => Ui_(() => lblNote.Text = t);
         sh.Attention += main.Balloon;
         link.Start(code, name, ip);
@@ -118,6 +127,7 @@ sealed class JoinView : Control
     {
         main.CloseShare();
         if (svc != null) { svc.Dispose(); svc = null; }
+        if (audio != null) { audio.Dispose(); audio = null; }
         if (link != null) { link.Stop(); link = null; }
         main.SessionActive = false; connected = false; busy = false; active = false;
     }

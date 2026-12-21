@@ -9,7 +9,7 @@ static class DevShare
 {
     public static bool AutoAccept { get { return Environment.GetEnvironmentVariable("MOUSEHUB_AUTOACCEPT") == "1"; } }
 
-    public static void Attach(ShareService svc)
+    public static void Attach(ShareService svc, AudioService audio = null)
     {
         if (Environment.GetEnvironmentVariable("MOUSEHUB_SHARE") == "1") svc.Enabled = true;
         var script = Environment.GetEnvironmentVariable("MOUSEHUB_SHARE_SCRIPT");
@@ -31,6 +31,10 @@ static class DevShare
                         case "file": svc.SendFiles(id(f[1]), new[] { f[2] }); break;
                         case "clip": Log.W("DEV CLIP=[" + svc.GetClipboard() + "]"); break;
                         case "setclip": svc.SetClipboard(f[1]); break;
+                        case "asend": { string er; Log.W("DEV asend: " + audio.StartSend(out er) + " " + er); break; }
+                        case "asink": { string er; Log.W("DEV asink: " + audio.StartSink("", float.Parse(f[1]) / 100f, out er) + " " + er); break; }
+                        case "astop": audio.StopSend(); break;
+                        case "astopsink": audio.StopSink(); break;
                         case "peers": Log.W("DEV peers=" + string.Join(",", svc.GetPeers().Select(p => p.Id + ":" + p.Name))); break;
                     }
                 }

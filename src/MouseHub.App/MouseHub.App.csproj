@@ -15,4 +15,10 @@
     <Version>0.2.0</Version>
     <Product>Mouse Hub</Product>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- NAudio só para compilar; as DLLs vão embutidas (compactadas) no exe e carregadas por AssemblyResolve. -->
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" ExcludeAssets="runtime" />
+    <EmbeddedResource Include="lib\NAudio.Core.dll.gz" LogicalName="NAudio.Core.dll.gz" />
+    <EmbeddedResource Include="lib\NAudio.Wasapi.dll.gz" LogicalName="NAudio.Wasapi.dll.gz" />
+  </ItemGroup>
 </Project>

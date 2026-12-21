@@ -16,6 +16,7 @@ sealed class HostView : Control
     HostServer server;
     HostController ctl;
     ShareService svc;
+    AudioService audio;
 
     readonly Card cSession = new Card(), cMachines = new Card(), cMap = new Card();
     readonly Label lblCodeTitle = Small("CÓDIGO DA SESSÃO"), lblCode = new Label(), lblAddr = new Label(), lblHelp = new Label();
@@ -64,7 +65,7 @@ sealed class HostView : Control
         btnCopy.Click += (s, e) => CopyCode();
         btnStop.Click += (s, e) => { Shutdown(); main.ShowHome(); };
         btnFw.Click += (s, e) => OpenFirewall();
-        btnShare.Click += (s, e) => { if (svc != null) main.ShowShare(svc, ShareHint); };
+        btnShare.Click += (s, e) => { if (svc != null) main.ShowShare(svc, audio, ShareHint); };
         btnPrev.Click += (s, e) => SwitchProfile(-1);
         btnNext.Click += (s, e) => SwitchProfile(1);
         btnNew.Click += (s, e) => NewProfile();
@@ -102,8 +103,17 @@ sealed class HostView : Control
             Throttle = d => srv.Throttle(d, 6),
             GetClipboard = main.GetClip, SetClipboard = main.SetClip, AskAccept = main.AskFile
         };
-        DevShare.Attach(sh);
-        srv.ShareFrame += (t, src, rest) => sh.Handle(t, src, rest);
+        var au = audio = new AudioService
+        {
+            MyId = () => 0,
+            NameOf = id => id == 0 ? srv.HostName : (srv.Get(id) != null ? srv.Get(id).Name : "máquina " + id),
+            ToSink = b => srv.SinkId > 0 && srv.SendShare(srv.SinkId, FrameType.Audio, b),
+            Ctl = s2 => { if (s2 == "sink|on") srv.SetSink(0); else if (s2 == "sink|off" && srv.SinkId == 0) srv.SetSink(-1); return true; }
+        };
+        au.Info += sh.Say;
+        srv.SinkChanged += (id, name) => au.SetSinkInfo(id, name);
+        DevShare.Attach(sh, au);
+        srv.ShareFrame += (t, src, rest) => { sh.Handle(t, src, rest); au.Handle(t, src, rest); };
         srv.Left += c => sh.PeerGone(c.Id);
         sh.Info += t => Ui_(() => Foot(t));
         sh.Attention += main.Balloon;
@@ -138,6 +148,7 @@ sealed class HostView : Control
         footTimer.Stop();
         main.CloseShare();
         if (svc != null) { svc.Dispose(); svc = null; }
+        if (audio != null) { audio.Dispose(); audio = null; }
         if (ctl != null) { ctl.Stop(); ctl = null; }
         if (server != null) { server.Stop(); server = null; }
         main.SessionActive = false;

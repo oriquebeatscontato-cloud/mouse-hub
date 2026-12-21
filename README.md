@@ -48,3 +48,12 @@ Distribuição: pasta `dist/MouseHub` + `dist/LEIAME.txt`.
 - Arquivos: botão ou arrastar e soltar. O receptor confirma cada um; salva em `Downloads\MouseHub`. Limite 200 MB, texto ~60 mil caracteres.
 - Cliente → cliente passa pelo principal (ele carimba a origem). Quadros 8–15 do protocolo; os pedaços de arquivo se intercalam com o mouse.
 - Sem criptografia (só rede local confiável). Testes: `MOUSEHUB_SHARE=1`, `MOUSEHUB_SHARE_SCRIPT`, `MOUSEHUB_AUTOACCEPT=1`, `MOUSEHUB_PORT` (só desenvolvimento).
+
+## Áudio entre máquinas (opcional)
+- Aba **Áudio** na janela Compartilhar. Tudo começa desligado a cada abertura do programa (só o dispositivo e o volume ficam salvos).
+- Quem **envia** captura o que toca nas próprias caixas (WASAPI loopback), converte para PCM 16 bits / estéreo / 48 kHz e manda
+  blocos de 20 ms (quadro 16) ao destino `AudioDst`; o host resolve a **saída principal** (uma só; a última a ligar assume, avisos pelo quadro 17).
+- A **saída principal** mistura as fontes e toca no dispositivo escolhido (WasapiOut, ~80 ms). Atraso total ~0,1 s; blocos atrasados são descartados.
+- NAudio.Core/Wasapi vão embutidos (gzip) no exe e carregados por `AssemblyResolve` (`Program.cs`), mantendo um arquivo só (~300 KB).
+- Quem envia continua tocando nas próprias caixas; para ouvir só na saída principal, abaixar o volume dele.
+- Testes: `MOUSEHUB_AUDIO_TONE=1` (tom em vez de captura) e comandos `asend|asink|astop` no `MOUSEHUB_SHARE_SCRIPT`.

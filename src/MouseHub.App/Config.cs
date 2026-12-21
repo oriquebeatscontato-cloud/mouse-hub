@@ -25,7 +25,9 @@ sealed class Config
     public string MachineName = Environment.MachineName;
     public List<Profile> Profiles = new List<Profile>();
     public int Current;
-    public bool Share;   // compartilhamento de texto/arquivos (desligado por padrão)
+    public bool Share;
+    public string AudioDevice = "";   // id do dispositivo de saída (quando esta máquina é a saída principal)
+    public int AudioVol = 100;   // compartilhamento de texto/arquivos (desligado por padrão)
 
     public Profile Cur { get { return Profiles[Current]; } }
 
@@ -56,6 +58,8 @@ sealed class Config
                         if (k == "machine" && v.Length > 0) c.MachineName = v;
                         else if (k == "current") currentName = v;
                         else if (k == "share") c.Share = v == "1";
+                        else if (k == "audiodev") c.AudioDevice = v;
+                        else if (k == "audiovol") { int av; if (int.TryParse(v, out av)) c.AudioVol = Math.Max(0, Math.Min(150, av)); }
                     }
                     else
                     {
@@ -77,7 +81,7 @@ sealed class Config
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(PathFile));
-            var lines = new List<string> { "machine=" + MachineName, "current=" + Cur.Name, "share=" + (Share ? "1" : "0") };
+            var lines = new List<string> { "machine=" + MachineName, "current=" + Cur.Name, "share=" + (Share ? "1" : "0"), "audiodev=" + AudioDevice, "audiovol=" + AudioVol };
             foreach (var p in Profiles)
             {
                 lines.Add("[profile] " + p.Name);

@@ -55,7 +55,12 @@ static class FrameType
     public const byte FileEnd = 13;   // [id:4]
     public const byte FileCancel = 14;// [id:4]
     public const byte Note = 15;      // aviso em texto
-    public static bool IsShare(byte t) { return t >= Clip && t <= Note; }
+    // Áudio entre máquinas (opcional). Audio: PCM 16 bits, estéreo, 48 kHz, blocos de 20 ms. Vai com destino AudioDst
+    // ("a saída principal", resolvida pelo host). AudioCtl: texto, "sink|on" / "sink|off" (cliente -> host) e "sink|id|nome" (host -> todos).
+    public const byte Audio = 16;
+    public const byte AudioCtl = 17;
+    public const int AudioDst = 253;
+    public static bool IsShare(byte t) { return t >= Clip && t <= AudioCtl; }
 }
 
 /// <summary>Quadro TCP: [tamanho:2 LE][tipo:1][carga]. O tamanho conta o tipo + carga.</summary>

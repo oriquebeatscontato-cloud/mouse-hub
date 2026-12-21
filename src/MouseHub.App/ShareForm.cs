@@ -40,7 +40,16 @@ sealed class ShareForm : Form
     }
 
     readonly ShareService svc;
+    readonly AudioService audio;
     readonly Config cfg;
+    readonly Panel pnlFiles = new Panel { BackColor = Theme.Bg }, pnlAudio = new Panel { BackColor = Theme.Bg, Visible = false };
+    readonly UiButton tabFiles = new UiButton { Text = "Texto e arquivos", Kind = BtnKind.Primary };
+    readonly UiButton tabAudio = new UiButton { Text = "Áudio", Kind = BtnKind.Secondary };
+    readonly CheckBox chkSend = new CheckBox(), chkSink = new CheckBox();
+    readonly ComboBox cmbDev = new ComboBox();
+    readonly TrackBar trkVol = new TrackBar { Minimum = 0, Maximum = 150, TickStyle = TickStyle.None, BackColor = Theme.Bg };
+    readonly Label lblSendT = new Label(), lblSendInfo = new Label(), lblSinkT = new Label(), lblVolT = new Label(), lblSrc = new Label(), lblAudNote = new Label();
+    bool syncing;
     readonly CheckBox chk = new CheckBox();
     readonly ComboBox cmb = new ComboBox();
     readonly Label lblTitle = new Label(), lblSub = new Label(), lblTo = new Label(), lblProg = new Label(), lblHot = new Label();
@@ -55,17 +64,17 @@ sealed class ShareForm : Form
     readonly Action<string> onInfo, onProg;
     readonly MainForm main;
 
-    public ShareForm(MainForm m, ShareService s, string hotkeyHint)
+    public ShareForm(MainForm m, ShareService s, AudioService a, string hotkeyHint)
     {
-        main = m; svc = s; cfg = m.Cfg;
-        Text = "Compartilhar texto e arquivos";
+        main = m; svc = s; audio = a; cfg = m.Cfg;
+        Text = "Compartilhar";
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent; BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.F(10f);
         AutoScaleMode = AutoScaleMode.None; AllowDrop = true;
-        ClientSize = new Size(Ui.S(540), Ui.S(640));
+        ClientSize = new Size(Ui.S(540), Ui.S(700));
         Icon = Theme.AppIcon();
 
-        lblTitle.Text = "Compartilhar texto e arquivos"; lblTitle.Font = Theme.F(15f, FontStyle.Bold); lblTitle.ForeColor = Theme.Text; lblTitle.AutoSize = false;
+        lblTitle.Text = "Compartilhar"; lblTitle.Font = Theme.F(15f, FontStyle.Bold); lblTitle.ForeColor = Theme.Text; lblTitle.AutoSize = false;
         chk.Text = "Ligar o compartilhamento neste computador"; chk.Font = Theme.F(10.5f, FontStyle.Bold); chk.ForeColor = Theme.Text;
         chk.FlatStyle = FlatStyle.Flat; chk.Checked = svc.Enabled; chk.AutoSize = false; chk.Cursor = Cursors.Hand;
         lblSub.Text = "Fica desligado por padrão. Nada é enviado sem você pedir, e cada arquivo recebido precisa da sua confirmação. Para trocar com outra máquina, ela também precisa estar com o compartilhamento ligado.";
@@ -76,7 +85,11 @@ sealed class ShareForm : Form
         lblHot.Text = hotkeyHint ?? ""; lblHot.Font = Theme.F(9f); lblHot.ForeColor = Theme.Muted; lblHot.AutoSize = false;
         log.BackColor = Theme.Panel; log.ForeColor = Theme.Muted; log.BorderStyle = BorderStyle.None; log.Font = Theme.F(9f); log.HorizontalScrollbar = true; log.IntegralHeight = false;
 
-        Controls.AddRange(new Control[] { lblTitle, chk, lblSub, lblTo, cmb, btnText, btnPull, btnFile, drop, lblProg, btnCancel, log, lblHot, btnFolder });
+        pnlFiles.Controls.AddRange(new Control[] { chk, lblSub, lblTo, cmb, btnText, btnPull, btnFile, drop, lblProg, btnCancel });
+        BuildAudioTab();
+        Controls.AddRange(new Control[] { lblTitle, tabFiles, tabAudio, pnlFiles, pnlAudio, log, lblHot, btnFolder });
+        tabFiles.Click += (s2, e2) => ShowTab(false);
+        tabAudio.Click += (s2, e2) => ShowTab(true);
 
         chk.CheckedChanged += (s, e) => { svc.Enabled = chk.Checked; cfg.Share = chk.Checked; cfg.Save(); UpdateState(); };
         btnText.Click += (s, e) => { var d = Dest(); if (d != null) svc.SendText(d.Id, main.GetClip()); };
@@ -93,7 +106,7 @@ sealed class ShareForm : Form
         onProg = t => Ui_(() => { lblProg.Text = t; btnCancel.Visible = t.Length > 0; });
         svc.Info += onInfo; svc.Progress += onProg;
 
-        timer.Tick += (s, e) => RefreshPeers();
+        timer.Tick += (s, e) => { RefreshPeers(); if (pnlAudio.Visible) RefreshAudio(); };
         timer.Start();
         RefreshPeers();
         UpdateState();
@@ -167,12 +180,111 @@ sealed class ShareForm : Form
         svc.SendFiles(d.Id, files);
     }
 
+    void ShowTab(bool audioTab)
+    {
+        pnlFiles.Visible = !audioTab; pnlAudio.Visible = audioTab;
+        tabFiles.Kind = audioTab ? BtnKind.Secondary : BtnKind.Primary; tabAudio.Kind = audioTab ? BtnKind.Primary : BtnKind.Secondary;
+        tabFiles.Invalidate(); tabAudio.Invalidate();
+        lblHot.Visible = btnFolder.Visible = !audioTab;
+        if (audioTab) RefreshAudio();
+    }
+
+    // ---------------------------------------------------------------- aba Áudio
+
+    static Label Cap(string t) { return new Label { Text = t, Font = Theme.F(8.5f, FontStyle.Bold), ForeColor = Theme.Muted, AutoSize = true }; }
+
+    void BuildAudioTab()
+    {
+        lblSendT.Text = "ENVIAR O ÁUDIO DESTE COMPUTADOR"; lblSinkT.Text = "SAÍDA PRINCIPAL DE ÁUDIO"; lblVolT.Text = "VOLUME";
+        foreach (var l in new[] { lblSendT, lblSinkT, lblVolT }) { l.Font = Theme.F(8.5f, FontStyle.Bold); l.ForeColor = Theme.Muted; l.AutoSize = true; }
+        foreach (var c in new[] { chkSend, chkSink })
+        { c.Font = Theme.F(10.5f, FontStyle.Bold); c.ForeColor = Theme.Text; c.FlatStyle = FlatStyle.Flat; c.AutoSize = false; c.Cursor = Cursors.Hand; }
+        chkSend.Text = "Mandar o som deste computador para a saída principal";
+        chkSink.Text = "Esta é a saída principal: tocar aqui o som dos outros";
+        lblSendInfo.Font = Theme.F(9.5f); lblSendInfo.ForeColor = Theme.Muted; lblSendInfo.AutoSize = false;
+        lblSrc.Font = Theme.F(9.5f); lblSrc.ForeColor = Theme.Accent; lblSrc.AutoSize = false;
+        lblAudNote.Font = Theme.F(9f); lblAudNote.ForeColor = Theme.Muted; lblAudNote.AutoSize = false;
+        lblAudNote.Text = "Tudo começa desligado ao abrir o programa. O som continua saindo também nas caixas de quem envia; para ouvir só na saída principal, abaixe o volume desses computadores. Há um atraso de cerca de 0,1 segundo.";
+        cmbDev.DropDownStyle = ComboBoxStyle.DropDownList; cmbDev.FlatStyle = FlatStyle.Flat; cmbDev.BackColor = Theme.Panel2; cmbDev.ForeColor = Theme.Text; cmbDev.Font = Theme.F(10.5f);
+        trkVol.Value = Math.Max(0, Math.Min(150, cfg.AudioVol));
+
+        pnlAudio.Controls.AddRange(new Control[] { lblSendT, chkSend, lblSendInfo, lblSinkT, chkSink, cmbDev, lblVolT, trkVol, lblSrc, lblAudNote });
+
+        foreach (var d in AudioService.OutputDevices()) cmbDev.Items.Add(new DevItem { Id = d.Key, Name = d.Value });
+        int sel = cmbDev.Items.Cast<DevItem>().ToList().FindIndex(x => x.Id == cfg.AudioDevice);
+        cmbDev.SelectedIndex = sel >= 0 ? sel : (cmbDev.Items.Count > 0 ? 0 : -1);
+
+        chkSend.CheckedChanged += (s, e) =>
+        {
+            if (syncing) return;
+            if (chkSend.Checked) { string err; if (!audio.StartSend(out err)) { svc.Say("Não foi possível enviar o áudio: " + err); RefreshAudio(); } }
+            else audio.StopSend();
+        };
+        chkSink.CheckedChanged += (s, e) =>
+        {
+            if (syncing) return;
+            if (chkSink.Checked) { string err; if (!audio.StartSink(SelDev(), trkVol.Value / 100f, out err)) { svc.Say("Não foi possível tocar o áudio: " + err); RefreshAudio(); } }
+            else audio.StopSink();
+        };
+        cmbDev.SelectionChangeCommitted += (s, e) =>
+        {
+            cfg.AudioDevice = SelDev(); cfg.Save();
+            if (audio.SinkRunning) { audio.StopSink(false); string err; if (!audio.StartSink(SelDev(), trkVol.Value / 100f, out err)) svc.Say("Não foi possível trocar a saída: " + err); }
+        };
+        trkVol.Scroll += (s, e) => { audio.SetGain(trkVol.Value / 100f); cfg.AudioVol = trkVol.Value; cfg.Save(); lblVolT.Text = "VOLUME  ·  " + trkVol.Value + "%"; };
+        lblVolT.Text = "VOLUME  ·  " + trkVol.Value + "%";
+        audio.Changed += OnAudioChanged;
+        RefreshAudio();
+    }
+
+    sealed class DevItem { public string Id, Name; public override string ToString() { return Name; } }
+    string SelDev() { var d = cmbDev.SelectedItem as DevItem; return d == null ? "" : d.Id; }
+
+    void OnAudioChanged() { Ui_(RefreshAudio); }
+
+    void RefreshAudio()
+    {
+        syncing = true;
+        chkSend.Checked = audio.Sending; chkSink.Checked = audio.SinkRunning;
+        syncing = false;
+        cmbDev.Enabled = cmbDev.Items.Count > 0;
+        string info;
+        if (audio.SinkRunning) info = "Este computador é a saída principal, então não precisa enviar o próprio som.";
+        else if (audio.SinkId >= 0) info = "Saída principal: " + audio.SinkName + (audio.Sending ? "." : ". Ligue a opção acima para mandar o som para lá.");
+        else info = "Ainda não há uma saída principal. Ligue a opção abaixo no computador que vai tocar o som.";
+        lblSendInfo.Text = info;
+        var src = audio.ActiveSources();
+        lblSrc.Text = audio.SinkRunning ? (src.Length > 0 ? "Recebendo agora de: " + string.Join(", ", src) : "Nenhum computador está enviando som agora.") : "";
+    }
+
+    void LayoutAudio(int p, int w)
+    {
+        int y = 0;
+        lblSendT.Location = new Point(p, y); y += Ui.S(22);
+        chkSend.SetBounds(p, y, w, Ui.S(28)); y += Ui.S(32);
+        lblSendInfo.SetBounds(p, y, w, Ui.S(40)); y += Ui.S(52);
+        lblSinkT.Location = new Point(p, y); y += Ui.S(22);
+        chkSink.SetBounds(p, y, w, Ui.S(28)); y += Ui.S(34);
+        cmbDev.SetBounds(p, y, w, Ui.S(32)); y += Ui.S(42);
+        lblVolT.Location = new Point(p, y); y += Ui.S(20);
+        trkVol.SetBounds(p - Ui.S(4), y, w + Ui.S(8), Ui.S(32)); y += Ui.S(38);
+        lblSrc.SetBounds(p, y, w, Ui.S(24)); y += Ui.S(28);
+        lblAudNote.SetBounds(p, y, w, Ui.S(56));
+    }
+
     protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); Layout_(); }
 
     void Layout_()
     {
         int p = Ui.S(24), w = ClientSize.Width - 2 * p, y = Ui.S(20);
-        lblTitle.SetBounds(p, y, w, Ui.S(34)); y += Ui.S(44);
+        lblTitle.SetBounds(p, y, w, Ui.S(34));
+        tabFiles.SetBounds(p, Ui.S(64), Ui.S(170), Ui.S(36));
+        tabAudio.SetBounds(p + Ui.S(178), Ui.S(64), Ui.S(110), Ui.S(36));
+        int top = Ui.S(112), panelH = Ui.S(372);
+        pnlFiles.SetBounds(0, top, ClientSize.Width, panelH);
+        pnlAudio.SetBounds(0, top, ClientSize.Width, panelH);
+        LayoutAudio(p, w);
+        y = 0;
         chk.SetBounds(p, y, w, Ui.S(28)); y += Ui.S(32);
         lblSub.SetBounds(p, y, w, Ui.S(54)); y += Ui.S(64);
         lblTo.Location = new Point(p, y); y += Ui.S(22);
@@ -188,12 +300,13 @@ sealed class ShareForm : Form
         int bottom = ClientSize.Height - p;
         btnFolder.SetBounds(p - Ui.S(8), bottom - Ui.S(30), Ui.S(200), Ui.S(30));
         if (hotH > 0) lblHot.SetBounds(p, bottom - Ui.S(30) - Ui.S(8) - hotH, w, hotH);
-        log.SetBounds(p, y, w, Math.Max(Ui.S(60), bottom - Ui.S(30) - Ui.S(10) - hotH - Ui.S(8) - y));
+        int logTop = top + panelH + Ui.S(8);
+        log.SetBounds(p, logTop, w, Math.Max(Ui.S(60), bottom - Ui.S(30) - Ui.S(10) - hotH - Ui.S(8) - logTop));
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Stop(); timer.Dispose(); svc.Info -= onInfo; svc.Progress -= onProg; }
+        if (disposing) { timer.Stop(); timer.Dispose(); svc.Info -= onInfo; svc.Progress -= onProg; audio.Changed -= OnAudioChanged; }
         base.Dispose(disposing);
     }
 }
