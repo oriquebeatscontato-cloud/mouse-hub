@@ -57,6 +57,8 @@ sealed class HostServer
     public int Port { get; private set; }
     public string HostName = Environment.MachineName;
     public event Action RosterChanged;
+    public event Action<string> Notice;      // avisos para a tela do principal (ex.: alguém procurou com o código errado)
+    readonly Dictionary<string, int> heard = new Dictionary<string, int>();
     public event Action<ClientConn> Joined;
     public event Action<ClientConn> Left;
     public event Action<byte, int, byte[]> ShareFrame;
@@ -226,10 +228,29 @@ sealed class HostServer
                 var ep = new IPEndPoint(IPAddress.Any, 0);
                 var data = udp.Receive(ref ep);
                 var s = Encoding.UTF8.GetString(data);
-                if (s.StartsWith("MH2?") && string.Equals(s.Substring(4).Trim(), Code, StringComparison.OrdinalIgnoreCase))
+                if (s.StartsWith("MH2?"))
                 {
-                    var reply = Encoding.UTF8.GetBytes("MH2!" + Port + "|" + HostName);
-                    udp.Send(reply, reply.Length, ep);
+                    var asked = s.Substring(4).Trim();
+                    if (string.Equals(asked, Code, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var reply = Encoding.UTF8.GetBytes("MH2!" + Port + "|" + HostName);
+                        udp.Send(reply, reply.Length, ep);
+                    }
+                    else
+                    {
+                        // Alguém na rede procurou outro código: avisa quem procurou (sem revelar o código) e o principal.
+                        var reply = Encoding.UTF8.GetBytes("MH2~" + Port + "|" + HostName);
+                        udp.Send(reply, reply.Length, ep);
+                        var key = ep.Address + "/" + asked; int now = Environment.TickCount;
+                        int last; bool fresh;
+                        lock (heard) { fresh = !heard.TryGetValue(key, out last) || unchecked(now - last) > 60000; if (fresh) heard[key] = now; }
+                        if (fresh)
+                        {
+                            var msg = ep.Address + " procurou a sessão “" + asked + "”, mas o código atual é outro.";
+                            Log.C("descoberta: " + msg);
+                            var nh = Notice; if (nh != null) nh(msg);
+                        }
+                    }
                 }
             }
             catch (Exception ex)
@@ -267,15 +288,21 @@ sealed class HostServer
         ClientConn c = null;
         try
         {
+            Log.C("conexão TCP chegou de " + t.Client.RemoteEndPoint);
             t.NoDelay = true;
             NetUtil.KeepAlive(t.Client);
             t.ReceiveTimeout = 5000;
             var ns = t.GetStream();
             byte type; byte[] payload;
-            if (!Wire.Read(ns, out type, out payload) || type != FrameType.Hello) { t.Close(); return; }
+            if (!Wire.Read(ns, out type, out payload) || type != FrameType.Hello) { Log.C("conexão sem Hello de " + t.Client.RemoteEndPoint); t.Close(); return; }
             var p = Encoding.UTF8.GetString(payload).Split('|');
-            if (p.Length < 5 || p[0] != "MH2") { Reject(ns, t, "Versão incompatível do Mouse Hub."); return; }
-            if (!string.Equals(p[1], Code, StringComparison.OrdinalIgnoreCase)) { Reject(ns, t, "Código da sessão incorreto."); return; }
+            if (p.Length < 5 || p[0] != "MH2") { Log.C("recusado: versão incompatível de " + t.Client.RemoteEndPoint); Reject(ns, t, "Versão incompatível do Mouse Hub."); return; }
+            if (!string.Equals(p[1], Code, StringComparison.OrdinalIgnoreCase))
+            {
+                var m2 = t.Client.RemoteEndPoint + " tentou entrar com o código “" + p[1] + "”, mas o código atual é outro.";
+                Log.C("recusado: " + m2); var nh2 = Notice; if (nh2 != null) nh2(m2);
+                Reject(ns, t, "Código da sessão incorreto. O código atual aparece no principal."); return;
+            }
             int w, h; int.TryParse(p[3], out w); int.TryParse(p[4], out h);
 
             c = new ClientConn { Tcp = t, Stream = ns, W = w, H = h, Address = ((IPEndPoint)t.Client.RemoteEndPoint).Address.ToString() };

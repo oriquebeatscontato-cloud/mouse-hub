@@ -94,6 +94,7 @@ sealed class HostView : Control
         ctl.ActiveChanged += () => Ui_(RefreshUi);
         ctl.CycleProfile += () => Ui_(() => { SwitchProfile(1); Foot("Layout: " + P.Name); });
         server.RosterChanged += () => Ui_(RefreshAll);
+        server.Notice += m => Ui_(() => Foot(m));
         server.Joined += c => Ui_(() => AutoPlace(c));
         var srv = server;
         var sh = svc = new ShareService

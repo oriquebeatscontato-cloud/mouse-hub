@@ -76,7 +76,7 @@ sealed class ClientLink
 
     void Run(string code, string name, string ip)
     {
-        bool everConnected = false; int rounds = 0; IPEndPoint lastEp = null; bool useLast = true;
+        bool everConnected = false; int rounds = 0; IPEndPoint lastEp = null; bool useLast = true; string otherMsg = "";
         while (!stop)
         {
             IPEndPoint ep = null;
@@ -90,7 +90,7 @@ sealed class ClientLink
             else
             {
                 rounds++;
-                var msg = rounds >= 3 && !everConnected
+                var msg = otherMsg.Length > 0 ? otherMsg : rounds >= 3 && !everConnected
                     ? "Ainda procurando na rede " + NetUtil.NetworksText() + ". Confira se o principal está na mesma rede (e se o código está certo), ou use “Avançado” e informe o IP do principal."
                     : "Procurando a sessão " + code + " na rede…";
                 Set(everConnected ? LinkState.Reconnecting : LinkState.Searching, msg);
@@ -99,7 +99,19 @@ sealed class ClientLink
                 {
                     IPAddress hint; IPAddress.TryParse(HintIp ?? "", out hint);
                     ep = NetUtil.Discover(code, 3000, () => stop, hint);
-                    if (ep == null) { useLast = true; continue; }
+                    if (ep == null)
+                    {
+                        useLast = true;
+                        var oh = NetUtil.OtherHost;
+                        if (!string.IsNullOrEmpty(oh))
+                        {
+                            var q = oh.Split('|');
+                            otherMsg = "Achei um principal em " + q[0] + (q.Length > 1 && q[1].Length > 0 ? " (" + q[1] + ")" : "") + ", mas o código da sessão não confere. Cancele e digite o código que está aparecendo agora no principal.";
+                            Set(everConnected ? LinkState.Reconnecting : LinkState.Searching, otherMsg);
+                        }
+                        else otherMsg = "";
+                        continue;
+                    }
                 }
                 useLast = !useLast;                                    // se falhar, a próxima volta usa a descoberta
             }

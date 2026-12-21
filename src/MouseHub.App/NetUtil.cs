@@ -12,6 +12,7 @@ namespace MouseHub;
 static class NetUtil
 {
     public const int UdpPort = 47900;
+    public static volatile string OtherHost = "";   // um principal respondeu, mas com código diferente: "ip|nome"
     public static readonly int FirstTcpPort = int.TryParse(Environment.GetEnvironmentVariable("MOUSEHUB_PORT"), out var pb) ? pb : 47901;   // MOUSEHUB_PORT: só para testes
     public static readonly int LastTcpPort = FirstTcpPort + 9;
 
@@ -133,6 +134,7 @@ static class NetUtil
         targets = targets.Distinct().ToList();
         var sweep = SweepTargets();
         int round = 0;
+        OtherHost = "";
         var end = Environment.TickCount + timeoutMs;
         using (var udp = new UdpClient())
         {
@@ -151,7 +153,12 @@ static class NetUtil
                     var ep = new IPEndPoint(IPAddress.Any, 0);
                     var data = udp.Receive(ref ep);
                     var s = Encoding.UTF8.GetString(data);
-                    if (s.StartsWith("MH2!"))
+                    if (s.StartsWith("MH2~"))
+                    {
+                        var parts = s.Substring(4).Split('|');
+                        OtherHost = ep.Address + "|" + (parts.Length > 1 ? parts[1] : "");
+                    }
+                    else if (s.StartsWith("MH2!"))
                     {
                         int port;
                         if (int.TryParse(s.Substring(4).Split('|')[0], out port)) return new IPEndPoint(ep.Address, port);
