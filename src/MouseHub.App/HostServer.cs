@@ -18,6 +18,7 @@ sealed class ClientConn
     internal TcpClient Tcp;
     internal System.Net.Sockets.NetworkStream Stream;
     public volatile bool Alive = true;
+    public readonly DateTime Created = DateTime.UtcNow;
     public event Action<ClientConn> Closed;
     readonly BlockingCollection<byte[]> queue = new BlockingCollection<byte[]>();
     public readonly AutoResetEvent Drained = new AutoResetEvent(false);
@@ -192,20 +193,35 @@ sealed class HostServer
         while (running)
         {
             TcpClient t;
-            try { t = listener.AcceptTcpClient(); } catch { break; }
+            try { t = listener.AcceptTcpClient(); }
+            catch (Exception ex)
+            {
+                if (!running) break;                    // encerrando de propósito
+                Log.W("aceite falhou (continua): " + ex.GetType().Name + " " + ex.Message);
+                Thread.Sleep(200); continue;            // erro passageiro não pode parar o aceite para sempre
+            }
             new Thread(() => Handle(t)) { IsBackground = true, Name = "client" }.Start();
         }
     }
 
+    UdpClient OpenUdp()
+    {
+        var u = new UdpClient();
+        u.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+        // O Windows avisa "conexão cancelada" quando um cliente fecha o socket antes de ler a 2ª resposta;
+        // sem desligar isso, esse aviso derrubava a descoberta do host para sempre.
+        try { u.Client.IOControl(-1744830452, new byte[] { 0, 0, 0, 0 }, null); } catch { }
+        u.Client.Bind(new IPEndPoint(IPAddress.Any, NetUtil.UdpPort));
+        return u;
+    }
+
     void DiscoveryLoop()
     {
-        try
+        while (running)
         {
-            udp = new UdpClient();
-            udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            udp.Client.Bind(new IPEndPoint(IPAddress.Any, NetUtil.UdpPort));
-            while (running)
+            try
             {
+                if (udp == null) udp = OpenUdp();
                 var ep = new IPEndPoint(IPAddress.Any, 0);
                 var data = udp.Receive(ref ep);
                 var s = Encoding.UTF8.GetString(data);
@@ -215,8 +231,18 @@ sealed class HostServer
                     udp.Send(reply, reply.Length, ep);
                 }
             }
+            catch (Exception ex)
+            {
+                if (!running) return;
+                Log.W("descoberta: " + ex.GetType().Name + " " + ex.Message + " (continua)");
+                if (!(ex is SocketException) || ((SocketException)ex).SocketErrorCode != SocketError.ConnectionReset)
+                {
+                    try { if (udp != null) udp.Close(); } catch { }
+                    udp = null;                         // reabre o socket na próxima volta
+                    Thread.Sleep(1000);
+                }
+            }
         }
-        catch { }
     }
 
     static string CleanName(string s)
@@ -252,6 +278,11 @@ sealed class HostServer
             int w, h; int.TryParse(p[3], out w); int.TryParse(p[4], out h);
 
             c = new ClientConn { Tcp = t, Stream = ns, W = w, H = h, Address = ((IPEndPoint)t.Client.RemoteEndPoint).Address.ToString() };
+            // Se o mesmo computador (mesmo nome e IP) voltou, a conexão antiga é um fantasma (queda sem aviso): troca por esta,
+            // mantendo o nome e o lugar no mapa em vez de virar "nome 2".
+            ClientConn ghost; var wanted = CleanName(p[2]);
+            lock (gate) ghost = clients.FirstOrDefault(x => string.Equals(x.Name, wanted, StringComparison.OrdinalIgnoreCase) && x.Address == c.Address && (DateTime.UtcNow - x.Created).TotalSeconds > 5);   // recém-chegada não é fantasma (evita briga entre duas cópias)
+            if (ghost != null) { Log.W("substituindo conexão antiga de " + ghost.Name); ghost.Close(); }
             lock (gate)
             {
                 var baseName = CleanName(p[2]); var name = baseName; int n = 2;
@@ -261,12 +292,14 @@ sealed class HostServer
                 int id = 1; while (clients.Any(x => x.Id == id)) id++;
                 if (id > 99) { Reject(ns, t, "Limite de máquinas atingido."); return; }
                 c.Id = id;
+                // O Welcome tem que ser o PRIMEIRO quadro da fila, antes de o cliente entrar na lista: senão um Layout
+                // enviado a todos nesse instante chega antes e o cliente recusa a conexão.
+                c.Send(Wire.BuildText(FrameType.Welcome, c.Id + "|" + HostName + "|" + c.Name));
                 clients.Add(c);
             }
             t.ReceiveTimeout = 0;
             c.StartSender();
             c.Closed += x => { lock (gate) clients.Remove(x); var hl = Left; if (hl != null) hl(x); if (SinkId == x.Id) SetSink(-1); var h2 = RosterChanged; if (h2 != null) h2(); };
-            c.Send(Wire.BuildText(FrameType.Welcome, c.Id + "|" + HostName + "|" + c.Name));
             Log.W("cliente entrou: " + c.Name + " id=" + c.Id + " " + c.Address);
             if (SinkId >= 0) SendSinkTo(c);
             var hj = Joined; if (hj != null) hj(c);

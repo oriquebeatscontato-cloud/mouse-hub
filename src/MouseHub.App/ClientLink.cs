@@ -72,7 +72,7 @@ sealed class ClientLink
 
     void Run(string code, string name, string ip)
     {
-        bool everConnected = false; int rounds = 0;
+        bool everConnected = false; int rounds = 0; IPEndPoint lastEp = null; bool useLast = true;
         while (!stop)
         {
             IPEndPoint ep = null;
@@ -90,15 +90,20 @@ sealed class ClientLink
                     ? "Ainda procurando… Confira se os dois estão na mesma rede e o firewall do principal está liberado, ou use “Avançado” e informe o IP."
                     : "Procurando a sessão " + code + " na rede…";
                 Set(everConnected ? LinkState.Reconnecting : LinkState.Searching, msg);
-                ep = NetUtil.Discover(code, 3000, () => stop);
-                if (ep == null) continue;
+                if (lastEp != null && useLast) { ep = lastEp; Log.W("tentando o endereço anterior " + ep); }   // rápido e não depende de broadcast
+                else
+                {
+                    ep = NetUtil.Discover(code, 3000, () => stop);
+                    if (ep == null) { useLast = true; continue; }
+                }
+                useLast = !useLast;                                    // se falhar, a próxima volta usa a descoberta
             }
             if (stop) return;
 
             Set(LinkState.Connecting, "Conectando…");
             bool fatal;
             bool ok = Session(ep, code, name, out fatal);
-            if (ok) everConnected = true;
+            if (ok) { everConnected = true; lastEp = ep; useLast = true; }
             if (fatal) return;
             if (stop) return;
             Set(LinkState.Reconnecting, "Conexão perdida. Tentando de novo…");
